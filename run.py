@@ -145,6 +145,7 @@ class Main:
 
         logger.info("▶️  Beginning task " + str(task_id))
 
+        env.versions_dir = traj_dir / "versions"
         observation, info = env.reset()
         observation = observation["observation"]
         if info is None:
@@ -233,7 +234,7 @@ def get_args(args: list[str] | None = None) -> ScriptArguments:
     """
     defaults = ScriptArguments(
         environment=EnvironmentArguments(
-            task_config_path="tasks/regressionKaggleHousePrice.yaml",
+            task_config_path="tasks/housePriceHeldout.yaml",
             max_steps=10,
             seed=42,
             container_type="docker",
@@ -247,7 +248,7 @@ def get_args(args: list[str] | None = None) -> ScriptArguments:
                 temperature=0.0,
                 top_p=0.95,
             ),
-            agent_config_path=CONFIG_DIR / "agents" / "default.yaml",
+            agent_config_path=CONFIG_DIR / "agents" / "heldout.yaml",
         ),
     )
     yaml.add_representer(str, multiline_representer)

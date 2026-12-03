@@ -41,6 +41,7 @@ from mlgym.environment.tasks import (
     AbstractMLTask,
     DatasetConfig,
     EvaluationFormatError,
+    HeldoutCSVSubmissionTasks,
     SubmissionNotFoundError,
     TaskConfig,
 )
@@ -232,6 +233,9 @@ class MLGymEnv(gym.Env):
         self.workspace_dir: Path = Path("/home/agent")
         self.task_workspace: Path = Path(f"{self.workspace_dir}/workspace")
         self.memory_path: Path = Path(f"{self.workspace_dir}/memory.json")
+        # Held-out tasks: workspace versions saved at each validation, and where to write them on the host.
+        self.versions: list[dict[str, Any]] = []
+        self.versions_dir: Path | None = None
         self.logger.info(f"Global Workspace directory set to: {self.workspace_dir}")
         self.logger.info(f"Task workspace directory set to: {self.task_workspace}")
 
@@ -301,6 +305,7 @@ class MLGymEnv(gym.Env):
         self.np_random = None  # type: ignore
 
         self.current_step = 0
+        self.versions = []
         self.task = self.task_entrypoint(
             seed=self.seed,
             args=copy.deepcopy(self.task_args),
@@ -870,6 +875,8 @@ class MLGymEnv(gym.Env):
         """
         assert self.task is not None
         try:
+            if isinstance(self.task, HeldoutCSVSubmissionTasks) and action != "validate":
+                return self._submit_best_version(info, action)
             metrics, submission = self.task.evaluate()
             if action == "submit":
                 self.logger.info(f"Evaluation score: {metrics}")
@@ -888,6 +895,9 @@ class MLGymEnv(gym.Env):
                     observation = f"Your code produced a valid submission artefact at {submission}.\nBaseline Score: {msg}\nEvaluation Score: {metrics}".strip()
                 else:
                     observation = f"Your code produced a valid submission artefact at {submission}.\nBaseline Score: {baseline_sc}\nEvaluation Score: {metrics}".strip()
+                if isinstance(self.task, HeldoutCSVSubmissionTasks):
+                    version = self._save_version(metrics)
+                    observation += f"\nSaved as version {version}."
                 return observation, 0, False, info
             else:
                 self.logger.warning(f"Autosubmitting the last valid submission artefact: {submission}")
@@ -931,6 +941,66 @@ class MLGymEnv(gym.Env):
                 observation = f"Exited ({action})"
                 info["exit_status"] = f"{e.__class__.__name__}, {e}, ({action})"
                 return observation, 0, True, info
+
+    def _save_version(self, metrics: dict[str, Any]) -> int:
+        """
+        Save the workspace after a successful validation of a held-out task.
+
+        The version keeps the validation metrics and the test predictions in memory, and, when
+        `versions_dir` is set, a tarball of the workspace (without `data/`) and a metadata file on the host.
+        """
+        assert isinstance(self.task, HeldoutCSVSubmissionTasks)
+        number = len(self.versions) + 1
+        self.versions.append(
+            {
+                "version": number,
+                "step": self.current_step,
+                "validation": metrics,
+                "test_predictions": self.task.read_workspace_file(self.task.test_file),
+            }
+        )
+        if self.versions_dir is None:
+            return number
+        version_dir = self.versions_dir / f"v{number:03d}"
+        try:
+            version_dir.mkdir(parents=True, exist_ok=True)
+            archive = "/tmp/mlgym_version.tar.gz"
+            self.communicate(f"tar -czf {archive} -C {self.task_workspace} --exclude=./data .")
+            assert self.container_obj is not None
+            copy_anything_from_container(
+                container=self.container_obj,
+                container_type=self.container_type,
+                host_path=str(version_dir / "workspace.tar.gz"),
+                container_path=archive,
+            )
+            meta = {k: v for k, v in self.versions[-1].items() if k != "test_predictions"}
+            (version_dir / "meta.json").write_text(json.dumps(meta, indent=2))
+        except Exception:
+            self.logger.warning(f"Failed to write version {number} to {version_dir}", exc_info=True)
+        return number
+
+    def _submit_best_version(self, info: AgentInfo, action: str) -> tuple[str, float, bool, AgentInfo]:
+        """
+        End a held-out episode by scoring the saved version with the best validation RMSE on the test labels.
+        """
+        assert isinstance(self.task, HeldoutCSVSubmissionTasks)
+        observation = f"Exited ({action})"
+        if not self.versions:
+            self.logger.warning("No validated version. Exiting with no score.")
+            info["exit_status"] = f"submission_not_found ({action})"
+            return observation, 0, True, info
+        best = min(self.versions, key=lambda version: version["validation"]["rmse"])
+        test_metrics = self.task.score_test(best["test_predictions"])
+        self.logger.info(f"Selected version {best['version']}; test score: {test_metrics}")
+        info["exit_status"] = "submitted" if action == "submit" else f"autosubmission ({action})"
+        info["submission"] = f"version {best['version']}"
+        info["selected_version"] = {k: v for k, v in best.items() if k != "test_predictions"}
+        info["test_score"] = test_metrics
+        if self.versions_dir is not None:
+            self.versions_dir.mkdir(parents=True, exist_ok=True)
+            summary = {"trigger": action, "selected_version": info["selected_version"], "test": test_metrics}
+            (self.versions_dir / "submission.json").write_text(json.dumps(summary, indent=2))
+        return observation, 0, True, info
 
     def _reset_container(self) -> None:
         """

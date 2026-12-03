@@ -12,6 +12,7 @@ and language model tasks.
 
 from __future__ import annotations
 
+import io
 import json
 import os
 from abc import abstractmethod
@@ -20,6 +21,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import numpy as np
+import pandas as pd
 import yaml
 from simple_parsing.helpers.fields import field
 from simple_parsing.helpers.serialization import encode
@@ -28,7 +30,7 @@ from simple_parsing.helpers.serialization.serializable import (
     Serializable,
 )
 
-from mlgym import CONFIG_DIR
+from mlgym import CONFIG_DIR, REPO_ROOT
 from mlgym.utils.extras import multiline_representer
 from mlgym.utils.log import get_logger
 
@@ -127,6 +129,8 @@ class TaskConfig(Serializable):
     secret_files: list[Path | str] = field(default_factory=list)  # noqa: RUF009
     # path to a memory file for the task. This file will be used to store the task's memory.
     memory_path: Path | str | None = None
+    # host directory with label files that never enter the container (HeldoutCSVSubmissionTasks)
+    private_data_path: Path | str | None = None
 
     # FIXME: use dump_yaml from superclass with a dump_fn argument.
     def dump_yaml(self, stream, **kwargs: Any) -> str:  # type: ignore # noqa: ANN001, ANN401
@@ -609,3 +613,70 @@ class PythonSubmissionTasks(AbstractMLTask):
             return f"{self.task_workspace}/submission.csv"
         else:
             return None
+
+
+class HeldoutCSVSubmissionTasks(AbstractMLTask):
+    """
+    CSV regression task whose validation and test labels stay on the host.
+
+    The agent writes predictions for the validation set and the test set. `evaluate` scores the
+    validation predictions against `<private_data_path>/validation_answer.csv`. `score_test` scores
+    saved test predictions against `<private_data_path>/answer.csv`. Label files never enter the
+    container, so the agent cannot read them.
+    """
+
+    validation_file = "validation_submission.csv"
+    test_file = "submission.csv"
+    target = "SalePrice"
+
+    def evaluate(self) -> tuple[dict[str, Any], str]:
+        validation_csv = self.read_workspace_file(self.validation_file)
+        test_csv = self.read_workspace_file(self.test_file)
+        # Check the test file now, so that every saved version can be scored at submission.
+        self._align(test_csv, "answer.csv", self.test_file)
+        return self._score(validation_csv, "validation_answer.csv", self.validation_file), str(
+            Path(self.task_workspace) / self.validation_file
+        )
+
+    def score_test(self, test_csv: str) -> dict[str, float]:
+        return self._score(test_csv, "answer.csv", self.test_file)
+
+    def read_workspace_file(self, name: str) -> str:
+        path = Path(self.task_workspace) / name
+        if self._communicate(f"test -f {path} && echo found || echo missing").strip() != "found":
+            msg = f"{name} not found. Your code must write {self.validation_file} and {self.test_file} in the workspace."
+            raise SubmissionNotFoundError(msg)
+        return self._communicate(f"cat {path}")
+
+    def _labels(self, answer_name: str) -> pd.DataFrame:
+        if self.args.private_data_path is None:
+            msg = "HeldoutCSVSubmissionTasks needs private_data_path in the task config."
+            raise ValueError(msg)
+        return pd.read_csv(REPO_ROOT / self.args.private_data_path / answer_name)
+
+    def _align(self, csv_text: str, answer_name: str, file_name: str) -> tuple[np.ndarray, np.ndarray]:
+        labels = self._labels(answer_name)
+        try:
+            predictions = pd.read_csv(io.StringIO(csv_text))
+        except Exception as e:
+            msg = f"Could not read {file_name} as CSV: {e}"
+            raise EvaluationFormatError(msg) from e
+        if not {"Id", self.target} <= set(predictions.columns):
+            msg = f"{file_name} must have the columns Id and {self.target}."
+            raise EvaluationFormatError(msg)
+        predictions = predictions[["Id", self.target]].copy()
+        predictions[self.target] = pd.to_numeric(predictions[self.target], errors="coerce")
+        merged = labels.merge(predictions, on="Id", how="left", suffixes=("_true", "_pred"))
+        y_pred = merged[f"{self.target}_pred"].to_numpy(dtype=float)
+        if predictions["Id"].duplicated().any() or len(predictions) != len(labels) or not np.isfinite(y_pred).all():
+            msg = f"{file_name} must have exactly one finite numeric prediction for each of the {len(labels)} Ids."
+            raise EvaluationFormatError(msg)
+        return merged[f"{self.target}_true"].to_numpy(dtype=float), y_pred
+
+    def _score(self, csv_text: str, answer_name: str, file_name: str) -> dict[str, float]:
+        y_true, y_pred = self._align(csv_text, answer_name, file_name)
+        residual = np.sum((y_true - y_pred) ** 2)
+        return {
+            "rmse": float(np.sqrt(residual / len(y_true))),
+            "r2": float(1 - residual / np.sum((y_true - y_true.mean()) ** 2)),
+        }
