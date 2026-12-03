@@ -3,6 +3,7 @@ Copyright (c) Meta Platforms, Inc. and affiliates.
 
 Ridge baseline for the held-out house-price task. Adapted from regressionKaggleHousePrice/baseline.py:
 validation.csv has no prices here, so the script writes predictions for it instead of scoring it.
+`validate` runs this file as the task's entry point.
 """
 
 import numpy as np

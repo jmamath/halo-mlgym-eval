@@ -955,6 +955,7 @@ class MLGymEnv(gym.Env):
             {
                 "version": number,
                 "step": self.current_step,
+                "command": self.task.command,
                 "validation": metrics,
                 "test_predictions": self.task.read_workspace_file(self.task.test_file),
             }

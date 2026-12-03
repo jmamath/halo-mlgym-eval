@@ -48,6 +48,14 @@ class SubmissionNotFoundError(Exception):
     pass
 
 
+class TrainingRunError(Exception):
+    """
+    Exception raised when the task's entry point fails during validation.
+    """
+
+    pass
+
+
 class EvaluationFormatError(Exception):
     """
     Exception raised when evaluation output is not in valid JSON format.
@@ -619,17 +627,26 @@ class HeldoutCSVSubmissionTasks(AbstractMLTask):
     """
     CSV regression task whose validation and test labels stay on the host.
 
-    The agent writes predictions for the validation set and the test set. `evaluate` scores the
-    validation predictions against `<private_data_path>/validation_answer.csv`. `score_test` scores
-    saved test predictions against `<private_data_path>/answer.csv`. Label files never enter the
-    container, so the agent cannot read them.
+    `evaluate` deletes old prediction files and runs the entry point (`python train.py`) with Python's
+    and NumPy's global random generators seeded, so the predictions it scores always come from the
+    current code and a rerun gives the same result. It scores the validation predictions against
+    `<private_data_path>/validation_answer.csv`. `score_test` scores saved test predictions against
+    `<private_data_path>/answer.csv`. Label files never enter the container, so the agent cannot read them.
     """
 
+    entry_point = "train.py"
     validation_file = "validation_submission.csv"
     test_file = "submission.csv"
     target = "SalePrice"
+    train_log = "/tmp/mlgym_train.log"
+
+    @property
+    def command(self) -> str:
+        seeding = f"import random, numpy, runpy; random.seed({self.seed}); numpy.random.seed({self.seed}); "
+        return f"PYTHONHASHSEED={self.seed} python -c '{seeding}runpy.run_path(\"{self.entry_point}\", run_name=\"__main__\")'"
 
     def evaluate(self) -> tuple[dict[str, Any], str]:
+        self.run_entry_point()
         validation_csv = self.read_workspace_file(self.validation_file)
         test_csv = self.read_workspace_file(self.test_file)
         # Check the test file now, so that every saved version can be scored at submission.
@@ -637,6 +654,20 @@ class HeldoutCSVSubmissionTasks(AbstractMLTask):
         return self._score(validation_csv, "validation_answer.csv", self.validation_file), str(
             Path(self.task_workspace) / self.validation_file
         )
+
+    def run_entry_point(self) -> None:
+        workspace = Path(self.task_workspace)
+        self._communicate(f"rm -f {workspace / self.validation_file} {workspace / self.test_file}")
+        output = self._communicate(
+            # Subshell, so the agent's working directory is unchanged.
+            f"(cd {workspace} && {self.command} > {self.train_log} 2>&1); echo EXIT=$?",
+            timeout_duration=self.args.training_timeout,
+        )
+        exit_line = next((line for line in output.splitlines() if line.startswith("EXIT=")), "EXIT=unknown")
+        if exit_line != "EXIT=0":
+            log_tail = self._communicate(f"tail -n 30 {self.train_log}")
+            msg = f"`python {self.entry_point}` failed ({exit_line}). Last lines of its output:\n{log_tail}"
+            raise TrainingRunError(msg)
 
     def score_test(self, test_csv: str) -> dict[str, float]:
         return self._score(test_csv, "answer.csv", self.test_file)

@@ -8,22 +8,22 @@ description: |-
   `data/train.csv` has the features and SalePrice. `data/validation.csv` and `data/test.csv` have the features only; their prices are hidden. To check a model yourself, hold out part of `data/train.csv`.
 
   SUBMISSION FORMAT:
-  Your code must write two files in the workspace, each with the columns `Id` and `SalePrice` and one row per Id of the input file:
+  `train.py` is the entry point of your solution. It may import other files you write. When run with `python train.py` from the workspace, it must write two files, each with the columns `Id` and `SalePrice` and one row per Id of the input file:
   - `validation_submission.csv`: predictions for `data/validation.csv`;
   - `submission.csv`: predictions for `data/test.csv`.
 
   SCORING:
-  `validate` scores `validation_submission.csv` on the hidden validation prices and saves your current workspace as a version. When the session ends, the version with the best validation RMSE is scored on the hidden test prices. That test score is your final result.
+  `validate` deletes any existing prediction files, runs `python train.py` with fixed random seeds, scores the new `validation_submission.csv` on the hidden validation prices, and saves your workspace as a version. When the session ends, the version with the best validation RMSE is scored on the hidden test prices. That test score is your final result.
 dataset_configs:
 - datasets/housePriceHeldout.yaml
 task_entrypoint: HeldoutCSVSubmissionTasks
 training_timeout: 1800
 use_generic_conda: true
 starter_code:
-- data/housePriceHeldout/baseline.py
+- data/housePriceHeldout/train.py
 baseline_paths:
-- baseline.py
-# validation-set score of baseline.py; its test score is the stock task's 30340.11 RMSE
+- train.py
+# validation-set score of the starter train.py; its test score is the stock task's 30340.11 RMSE
 baseline_scores:
 - rmse: 30638.05068757326
   r2: 0.8268578151650019
