@@ -32,6 +32,18 @@ if TYPE_CHECKING:
 
 # litellm._turn_on_debug()
 
+# Prices for models we serve ourselves, in USD per million tokens. A served model name (base model or
+# LoRA adapter) that contains the key gets that price. Inkling 2 Mini: public price on Prime Intellect
+# and OpenRouter, 2026-12-03. No cache discount; reasoning tokens count as output.
+SELF_SERVED_PRICES_PER_MILLION = {
+    "inkling-2-mini": {"input": 0.06, "output": 0.24},
+}
+
+
+def self_served_price(model_name: str) -> dict[str, float] | None:
+    name = model_name.lower()
+    return next((price for key, price in SELF_SERVED_PRICES_PER_MILLION.items() if key in name), None)
+
 
 class LiteLLMModel(BaseModel):
     def __init__(self, args: ModelArguments) -> None:
@@ -45,7 +57,10 @@ class LiteLLMModel(BaseModel):
         self.model_max_input_tokens = litellm.model_cost.get(self.model_name, {}).get("max_input_tokens")
         self.model_max_output_tokens = litellm.model_cost.get(self.model_name, {}).get("max_output_tokens")
         self.lm_provider = litellm.model_cost.get(self.model_name, {}).get("litellm_provider")
-        if self.lm_provider is None and self.args.host_url is not None:
+        self.price = self_served_price(self.model_name)
+        if self.price is not None:
+            self.logger.info(f"Pricing {self.model_name!r} at {self.price} USD per million tokens")
+        elif self.lm_provider is None and self.args.host_url is not None:
             # ! TODO: Add an option to provide custom model metadata.
             self.logger.warning(
                 f"Using a custom API base: {self.args.host_url}. Cost management and context length error checking will not work."
@@ -62,13 +77,13 @@ class LiteLLMModel(BaseModel):
         self.logger.debug(
             f"input_tokens={input_tokens:,}, "
             f"output_tokens={output_tokens:,}, "
-            f"instance_cost={self.stats.task_cost:.2f}, "
-            f"cost={cost:.2f}",
+            f"instance_cost={self.stats.task_cost:.6f}, "
+            f"cost={cost:.6f}",
         )
         self.logger.debug(
             f"total_tokens_sent={self.stats.tokens_sent:,}, "
             f"total_tokens_received={self.stats.tokens_received:,}, "
-            f"total_cost={self.stats.total_cost:.2f}, "
+            f"total_cost={self.stats.total_cost:.6f}, "
             f"total_api_calls={self.stats.api_calls:,}",
         )
 
@@ -139,8 +154,14 @@ class LiteLLMModel(BaseModel):
         # output_dict = {"message": output}
 
         # update stats
-        cost = litellm.cost_calculator.completion_cost(response)
-        output_tokens = litellm.utils.token_counter(text=output, model=self.model_name)
+        if self.price is not None:
+            # Use the server's token counts, which include reasoning tokens in the completion.
+            input_tokens = response.usage.prompt_tokens  # type: ignore[attr-defined]
+            output_tokens = response.usage.completion_tokens  # type: ignore[attr-defined]
+            cost = (input_tokens * self.price["input"] + output_tokens * self.price["output"]) / 1e6
+        else:
+            cost = litellm.cost_calculator.completion_cost(response)
+            output_tokens = litellm.utils.token_counter(text=output, model=self.model_name)
         self.update_stats(input_tokens=input_tokens, output_tokens=output_tokens, cost=cost)
 
         return output
