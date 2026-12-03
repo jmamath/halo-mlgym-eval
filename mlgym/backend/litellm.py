@@ -39,10 +39,20 @@ SELF_SERVED_PRICES_PER_MILLION = {
     "inkling-2-mini": {"input": 0.06, "output": 0.24},
 }
 
+# Request settings for self-served models, fixed so that base and tuned runs are identical.
+# The output cap guards against long reasoning loops, which the Inkling 2 Mini model card warns about.
+SELF_SERVED_REQUEST_DEFAULTS = {
+    "inkling-2-mini": {"reasoning_effort": "low", "max_tokens": 8192},
+}
+
+
+def _match(model_name: str, table: dict[str, dict]) -> dict | None:
+    name = model_name.lower()
+    return next((value for key, value in table.items() if key in name), None)
+
 
 def self_served_price(model_name: str) -> dict[str, float] | None:
-    name = model_name.lower()
-    return next((price for key, price in SELF_SERVED_PRICES_PER_MILLION.items() if key in name), None)
+    return _match(model_name, SELF_SERVED_PRICES_PER_MILLION)
 
 
 class LiteLLMModel(BaseModel):
@@ -133,7 +143,7 @@ class LiteLLMModel(BaseModel):
         if self.args.host_url:
             extra_args["api_base"] = self.args.host_url
 
-        completion_kwargs = self.args.completion_kwargs
+        completion_kwargs = {**(_match(self.model_name, SELF_SERVED_REQUEST_DEFAULTS) or {}), **self.args.completion_kwargs}
         if self.lm_provider == "anthropic":
             completion_kwargs["max_tokens"] = self.model_max_output_tokens
         try:
