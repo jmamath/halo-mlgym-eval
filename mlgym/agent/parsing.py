@@ -257,15 +257,23 @@ class InklingToolCallParser(MLGymThoughtActionParser):
 
     The command is `args.command`. A call named after an MLGym command without `args.command`
     becomes that command followed by its argument values. Replies without a tool call fall back
-    to the MLGym code-block format.
+    to the MLGym code-block format, also accepting a single block whose fence is not on its own line.
     """
 
     tool_call_marker = "<|content_invoke_tool_json|>"
     special_token = re.compile(r"<\|message_model\|>\w*|<\|[a-z0-9_]+\|>")
+    inline_code_block = re.compile(r"```[^\S\n]*\n?([\s\S]*?)```")
 
     def __call__(self, model_response: str, commands: list[Command], strict: bool = False) -> tuple[str, str]:
         if self.tool_call_marker not in model_response:
-            return super().__call__(model_response, commands, strict)
+            try:
+                return super().__call__(model_response, commands, strict)
+            except FormatError:
+                blocks = list(self.inline_code_block.finditer(model_response))
+                if len(blocks) != 1 or not blocks[0].group(1).strip():
+                    raise
+                block = blocks[0]
+                return model_response[: block.start()] + model_response[block.end() :], block.group(1)
         thought, *calls = model_response.split(self.tool_call_marker)
         if len(calls) > 1:
             msg = "Found more than one tool call in the model response."
