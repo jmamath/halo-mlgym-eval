@@ -39,6 +39,8 @@ from mlgym.types import AgentInfo, History, HistoryItem, Trajectory, TrajectoryS
 from mlgym.utils.config import convert_paths_to_abspath
 from mlgym.utils.log import get_logger, logging
 
+FORMAT_ERROR_ACTION = "format_error"
+
 if TYPE_CHECKING:
     from mlgym.backend.base import APIStats, ModelArguments
     from mlgym.environment.env import MLGymEnv
@@ -538,8 +540,8 @@ class BaseAgent:
         """
         Validates model output format and handles any necessary requerying.
 
-        Attempts to parse model output and handles format errors or blocked actions
-        by requerying up to 2 times.
+        A malformed output is returned as FORMAT_ERROR_ACTION, which costs the agent a step.
+        Blocked actions are requeried up to 2 times.
 
         Args:
             output (str): Raw model output to validate
@@ -561,17 +563,16 @@ class BaseAgent:
             thought, action = ParseFunction.get("ThoughtActionParser")(output, self.tools.commands, strict=False)
             return thought, action, output
 
-        format_fails = blocklist_fails = 0
+        blocklist_fails = 0
 
-        while format_fails + blocklist_fails <= 2:
+        while blocklist_fails <= 2:
             try:
                 thought, action = self.config.output_parser(output, self.tools.commands, strict=False)  # type: ignore
             except KeyboardInterrupt:
                 raise
             except FormatError:
-                format_fails += 1
-                output = self.retry_after_format_fail(output)
-                continue
+                self.logger.warning(f"MALFORMED OUTPUT ({self.name})\n{output}")
+                return "", FORMAT_ERROR_ACTION, output
             if self.tools.should_block_action(action):
                 blocklist_fails += 1
                 output = self.retry_after_blocklist_fail(output, action)
@@ -756,8 +757,13 @@ class BaseAgent:
         assert self._env is not None
         assert self.config is not None
         versions_before = len(self._env.versions)
-        observation, _, done, _info = self._env.step(run_action)
-        self.info.update(_info)
+        if action == FORMAT_ERROR_ACTION:
+            # A malformed reply costs a step: nothing runs, and the model sees the format error next.
+            self._env.current_step += 1
+            observation, done = self.config.format_error_template, False
+        else:
+            observation, _, done, _info = self._env.step(run_action)
+            self.info.update(_info)
         if len(self._env.versions) > versions_before:
             self._save_version_state(observation)
 

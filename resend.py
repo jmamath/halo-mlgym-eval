@@ -7,8 +7,8 @@ new reply with the recorded one.
 
     python resend.py trajectories/<user>/<run> --host_url https://<job_id>--8000.hf.jobs/v1 --steps 1-10
 
-Steps whose reply came after a format-error retry cannot be rebuilt from the history; use steps
-before the first format error.
+In runs recorded before malformed replies cost a step, a reply that came after a format-error retry
+cannot be rebuilt from the history; use steps before the first format error.
 """
 
 from __future__ import annotations
