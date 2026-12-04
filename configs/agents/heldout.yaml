@@ -85,7 +85,7 @@ demonstration_template: |
   --- DEMONSTRATION ---
   {demonstration}
   --- END OF DEMONSTRATION ---
-output_parser: MLGymThoughtActionParser
+output_parser: InklingToolCallParser
 history_processor: Last5Observations
 tools:
   state_command:

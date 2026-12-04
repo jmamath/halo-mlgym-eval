@@ -249,6 +249,46 @@ class MLGymThoughtActionParser(ParseFunction):
         raise FormatError(msg)
 
 
+class InklingToolCallParser(MLGymThoughtActionParser):
+    """
+    Parser for Inkling 2 Mini, which may answer with its native tool call instead of a code block:
+
+        DISCUSSION ...<|content_invoke_tool_json|>{"name":"bash","args":{"command":"ls"}}<|end_message|>
+
+    The command is `args.command`. A call named after an MLGym command without `args.command`
+    becomes that command followed by its argument values. Replies without a tool call fall back
+    to the MLGym code-block format.
+    """
+
+    tool_call_marker = "<|content_invoke_tool_json|>"
+    special_token = re.compile(r"<\|message_model\|>\w*|<\|[a-z0-9_]+\|>")
+
+    def __call__(self, model_response: str, commands: list[Command], strict: bool = False) -> tuple[str, str]:
+        if self.tool_call_marker not in model_response:
+            return super().__call__(model_response, commands, strict)
+        thought, *calls = model_response.split(self.tool_call_marker)
+        if len(calls) > 1:
+            msg = "Found more than one tool call in the model response."
+            raise FormatError(msg)
+        try:
+            call, _ = json.JSONDecoder().raw_decode(calls[0].lstrip())
+        except json.JSONDecodeError as e:
+            msg = "Tool call is not valid JSON."
+            raise FormatError(msg) from e
+        if not isinstance(call, dict) or not isinstance(call.get("args", {}), dict):
+            msg = "Tool call must be an object with an `args` object."
+            raise FormatError(msg)
+        name, args = call.get("name"), call.get("args", {})
+        if isinstance(args.get("command"), str) and args["command"].strip():
+            action = args["command"]
+        elif name in {command.name for command in commands}:
+            action = " ".join([name, *(str(value) for value in args.values())])
+        else:
+            msg = "Tool call has no command."
+            raise FormatError(msg)
+        return self.special_token.sub("", thought).strip(), action
+
+
 class ThoughtActionParser(ParseFunction):
     """
     Parser for responses with discussion and code block.
