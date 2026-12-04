@@ -337,6 +337,29 @@ class BaseAgent:
         assert self.traj_path is not None
         self.traj_path.write_text(json.dumps(data, indent=2))
 
+    def _save_version_state(self, observation: str | None) -> None:
+        """
+        Write what is needed to resume from the version the last step saved: the history the
+        model has seen, the observation it will see next, and the budget used so far.
+        """
+        assert self._env is not None
+        if self._env.versions_dir is None:
+            return
+        version = self._env.versions[-1]["version"]
+        version_dir = self._env.versions_dir / f"v{version:03d}"
+        budget = {
+            "steps_used": self._env.current_step,
+            "max_steps": self._env.max_steps,
+            "per_instance_cost_limit": self.model.args.per_instance_cost_limit,
+            "model_stats": self.model.stats.to_dict(),
+        }
+        state = {"history": self._history, "next_observation": observation, "budget": budget}
+        try:
+            version_dir.mkdir(parents=True, exist_ok=True)
+            (version_dir / "state.json").write_text(json.dumps(state, indent=2))
+        except Exception:
+            self.logger.warning(f"Failed to write the state of version {version}", exc_info=True)
+
     def save_results(self) -> None:
         """
         Save the results to disk.
@@ -732,8 +755,11 @@ class BaseAgent:
 
         assert self._env is not None
         assert self.config is not None
+        versions_before = len(self._env.versions)
         observation, _, done, _info = self._env.step(run_action)
         self.info.update(_info)
+        if len(self._env.versions) > versions_before:
+            self._save_version_state(observation)
 
         if run_action.strip() == self.tools.submit_command:
             done = True
