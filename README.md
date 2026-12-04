@@ -1,197 +1,148 @@
-<p align="center">
-    <img src="./assets/logos/mlgym_logo.png" height="300" width="600" alt="MLGym Logo">
-</p>
+# Halo MLGym eval
 
-<p align="center">
-  <a href="https://creativecommons.org/licenses/by-nc/4.0/"><img src="https://img.shields.io/badge/License-CC_BY--NC_4.0-lightgrey.svg" /></a>
-  <!-- Someone else has pypi package with the same name -->
-  <!-- <a href="https://pepy.tech/project/mlgym"><img src="https://static.pepy.tech/personalized-badge/minihack?period=total&units=international_system&left_color=black&right_color=red&left_text=Downloads" /></a> -->
-  <!-- <a href="https://github.com/facebookresearch/minihack/actions/workflows/test_and_deploy.yml"><img src="https://github.com/facebookresearch/minihack/actions/workflows/test_and_deploy.yml/badge.svg?branch=main" /></a> -->
-  <a href="https://arxiv.org/abs/2502.14499"><img src="https://img.shields.io/badge/arXiv-2502.14499-b31b1b.svg"/></a>
-  <a href="https://discord.gg/Zep3cyHhjJ"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white" /></a>
-  <a href="https://sites.google.com/view/mlgym"><img src="https://img.shields.io/badge/Website-MLGym-blue" /></a>
- </p>
+This project focuses on the post training track of the Halo competition.
+Our goal is to improve the ability of candidate models to perform a machine learning task: House Price Prediction from the Kaggle Competition. We are using a modified version of MLGym to do that.
+Candidate models are gpt-oss, Gemma, Muse Spark Open, Mistral, Inkling 2 Mini, Nemotron 3.5 Lightning.
 
-## Table of contents
+The 4 main steps of this project are
 
-* [Introduction](#introduction)
-* [Installation](#installation)
-* [Quick Start](#quick-start)
-* [Trajectory Visualizer](#trajectory-visualizer)
-* [Contributions and Maintenance](#contributions-and-maintenance)
-* [License](#license)
+1. Evaluate one candidate model at the task to get a baseline to beat.
+2. Collect and format data from the trajectories
+3. Post-train the candidate model and evaluate the post-trained candidate model
+4. Analyze results and iterate on step 2-4.
 
-## Introduction
 
-This is the first Gym environment for machine learning (ML) tasks, enabling research on reinforcement learning (RL) algorithms for training such agents. <span style="font-variant:small-caps;">MLGym</span>-Bench consists of 13 diverse and open-ended AI research tasks from diverse domains such as computer vision, natural language processing, reinforcement learning, and game theory. Solving these tasks requires real-world AI research skills such as generating new ideas and hypotheses, creating and processing data, implementing ML methods, training models, running experiments, analyzing the results, and iterating through this process to improve on a given task.
-![image info](./assets/figs/mlgym.png)
+#### Current state
+Evaluating a model uses our forked branch of MLGym
+I am working on evaluating Inkling 2 Mini, but it is possible and encouraged to try other models. We want to find a recipe that generalizes to different architectures.
+Adding a new model might require some code changes to MLGym
+I am still working on the harness.
 
-> [!WARNING]
-> Meta <span style="font-variant:small-caps;">MLGym</span> is currently an experimental framework intended for benchmarking AI Research Agents. It is under heavy development. Please expect major changes to the design.
->
-> The primary goal of <span style="font-variant:small-caps;">MLGym</span> is to expand the selection of AI research tasks for benchmarking the LLM Agents and implementing RL algorithms to train LLMs in a research environment.
-> `main` branch will always contain the latest stable release and all breaking changes will be announced in the [release notes](./CHANGELOG.md).
+Results so far (RMSE, lower is better):
 
-## Installation
+| | Validation | Test |
+|---|---|---|
+| Ridge baseline (`train.py` as given) | 42,555 | 34,570 |
+| Inkling 2 Mini, one run (4 Dec) | 28,365 | 29,045 |
 
-1. Clone and install dependencies
+The Inkling run stopped at step 21 of 50 after three malformed replies in a row (see Known issues). It cost $0.017 at market token prices.
 
-    ```bash
-    git clone git@github.com:facebookresearch/MLGym.git
-    cd MLGym
-    conda create -y -n mlgym python=3.11
-    conda activate mlgym
-    pip install -e .
-    ```
+## The task and how it is scored
 
-2. Create a `.env` file in the MLGym directory (`MLGym/.env`) to save all the environment variables including API keys.
+The task is `housePriceHeldout`. The 1460 labelled Kaggle rows are split 730 / 365 / 365 into train, validation and test.
 
-    ```bash
-    # Env variables
-    MLGYM_CONFIG_ROOT="<path_to_MLGYM_root>/configs"
-    MLGYM_TASK_CONFIG_DIR="<path_to_MLGYM_root>/configs/tasks"
-    MLGYM_WORKSPACE_PATH="<path_to_MLGYM_root>/workspace"
-    MLGYM_ENV_TIMEOUT=10000
-    MLGYM_ACTION_SHORT_TIMEOUT=60
-    MLGYM_ACTION_LONG_TIMEOUT=10000
-    MLGYM_MODEL_MAX_RETRIES=3
+- The agent sees `data/train.csv` with prices, and `data/validation.csv` and `data/test.csv` without prices. The validation and test prices stay on the host, outside the agent's container.
+- `train.py` is the agent's entry point. Run as `python train.py`, it must write `validation_submission.csv` and `submission.csv`.
+- `validate` deletes old prediction files, runs `train.py` with fixed seeds, scores the validation predictions, and saves the workspace as a version.
+- When the run ends, the harness scores the version with the best validation RMSE on the test set. The agent does not choose what to submit.
+- The agent's budget is its number of steps. Model calls are priced at Inkling 2 Mini's public rate ($0.06 / $0.24 per million input / output tokens) with a $1 cap per run.
 
-    # API keys
-    OPENAI_API_KEY=""
-    ANTHROPIC_API_KEY=""
-    ```
+## Setup
 
-3. You can use either Docker or Podman to run tasks inside a container. Podman is the recommended way to run containers on macOS.
+Built and tested on an Apple Silicon Mac.
 
-4. Follow the instructions [here](https://docs.docker.com/desktop/) to install docker. Select the appropriate installation command based on your OS.
-
-5. If you are working on a Linux machine, please install the `nvidia-container-runtime`. This is required to start docker containers with GPU support.
-
-    ```bash
-    sudo dnf install -y nvidia-container-toolkit
-    ```
-
-6. **Please skip to step 9 if you don't want to use Podman**.
-
-7. For Linux:
-    a. Follow the instructions [here](https://podman.io/get-started) to install Podman.
-    b. Start podman socket. The last command should return a running podman socket:
-
-    ```bash
-    systemctl --user enable podman.socket
-    systemctl --user start podman.socket
-    systemctl --user status podman.socket
-    ```
-
-    c. Redirect docker host to podman by exporting docker host env variable in bashrc or current session:
-
-    ```bash
-    export DOCKER_HOST=unix:///run/user/$UID/podman/podman.sock
-    ```
-
-8. For MacOS:
-    a. If you use Homebrew package manager, install Podman with `brew install podman`. Otherwise, follow the instructions [here](https://podman.io/get-started).
-    b. Start the podman machine and set the docker host env variable:
-
-    ```bash
-    podman machine init
-    podman machine start
-    export DOCKER_HOST=unix://$(podman machine inspect --format '{{.ConnectionInfo.PodmanSocket.Path}}')
-    ```
-
-9. Pull the container image:
-
-    ```bash
-    docker pull aigym/mlgym-agent:latest
-    ```
-
-    or
-
-    ```bash
-    podman pull aigym/mlgym-agent:latest
-    ```
-
-10. Test launching a docker/podman container with GPU support
-
-    ```bash
-    docker run -it --gpus all --name test aigym/mlgym-agent /bin/bash
-    ls -la
-    exit
-    ```
-
-11. Check that GPUs are available in the docker container using `nvidia-smi`.
-
-### Troubleshooting
-
-If you get Nvidia CDI spec errors on linux (eg. `Error: setting up CDI devices: unresolvable CDI devices nvidia.com/gpu=all`), run these additional commands.
-
+1. Create the environment. Pin `simple-parsing`: version 0.1.9 breaks `run.py`.
 ```bash
-sudo mkdir /etc/cdi
-sudo nvidia-ctk cdi generate --output=/etc/cdi/nvidia.yaml
-sudo touch /etc/containers/nodocker
+conda create -y -n mlgym python=3.11
+conda activate mlgym
+pip install -e .
+pip install simple-parsing==0.1.7
+```
+2. Generate the data. The CSVs are not in git. This writes the agent's files to `data/housePriceHeldout/data/` and the hidden prices to `data/housePriceHeldout/private/` (gitignored).
+```bash
+python data/housePriceHeldout/_helpers/_generate_split.py
+```
+3. Build the task image (about 6.5 GB).
+```bash
+docker build -f dockerfiles/heldout.dockerfile -t mlgym-heldout:slim .
 ```
 
-## Quick Start
+## Start your own model server
 
-### Docker
+The model runs on a GPU you rent through Hugging Face Jobs and pay for from your own HF credit.
 
+1. One-time setup. Create a fine-grained token at huggingface.co → Settings → Access Tokens with **Jobs: start and manage jobs** and **Repos: read access to public repos**. Then log in with it:
 ```bash
-python run.py \
-  --container_type docker \
-  --task_config_path tasks/battleOfSexes.yaml \
-  --model litellm:claude-3-5-sonnet-20240620 \
-  --per_instance_cost_limit 4.00 \
-  --agent_config_path configs/agents/default.yaml \
-  --temp 1 \
-  --gpus 0 \
-  --max_steps 50 \
-  --aliases_file ./dockerfiles/aliases.sh
+hf auth login --force
+```
+2. Start the server. The output gives a job id; your server's address is `https://<job_id>--8000.hf.jobs/v1`. `--timeout 60m` is a hard stop, so a forgotten job ends by itself after an hour.
+```bash
+hf jobs run --detach --flavor h200 --timeout 60m --expose 8000 vllm/vllm-openai@sha256:4d062f862c8e905f99e5a0927d2833d042982e39e0ae2287b50e2500d0532cca vllm serve thinkingmachines/Inkling-2-Mini --served-model-name inkling-2-mini --reasoning-parser inkling --max-model-len 131072 --enable-lora --port 8000
+```
+3. Wait until it answers, about 2.5 minutes. `200` means ready. To follow the startup, use `hf jobs logs -f <job_id>`.
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" -H "Authorization: Bearer $(python -c 'from huggingface_hub import get_token; print(get_token())')" https://<job_id>--8000.hf.jobs/v1/models
+```
+4. Run MLGym against it (next section). Only your own token can reach your server.
+5. Stop it as soon as the run ends:
+```bash
+hf jobs cancel <job_id>
+```
+An H200 costs about $5 an hour, billed from the moment the job starts, including the startup. A 50-step run takes about 10 minutes in total.
+
+#### How to launch a job ?
+
+With your server running:
+```bash
+HOSTED_VLLM_API_KEY=$(python -c "from huggingface_hub import get_token; print(get_token())") python run.py --container_type docker --image_name mlgym-heldout:slim --model litellm:hosted_vllm/inkling-2-mini --host_url https://<job_id>--8000.hf.jobs/v1 --max_steps 50 --per_instance_cost_limit 1.0 --gpus -1 --aliases_file ./dockerfiles/aliases.sh
+```
+Pass the token through `HOSTED_VLLM_API_KEY`, not `--api_key`, which is written to the run's `args.yaml`. A new run with the same settings writes to the same folder, so move an earlier run first if you want to keep it.
+
+#### Where to find the evaluation ?
+
+Each run is in `trajectories/<user>/<run>/`:
+- `housePriceHeldout.traj`: the full history of the run;
+- `versions/vNNN/`: each saved version, with `workspace.tar.gz` (code and predictions), `meta.json` (validation score and step) and `state.json` (what the model had seen and the budget used);
+- `versions/submission.json`: the selected version and its test score.
+
+To check that a version reproduces, restore it in a fresh container and re-score it:
+```bash
+python restore.py trajectories/<user>/<run>/versions/v002
 ```
 
-### Podman
+#### How to add a model ?
+
+Usually four places:
+1. the `vllm serve` flags, such as the model's reasoning parser;
+2. the price and request defaults in `mlgym/backend/litellm.py` (`SELF_SERVED_PRICES_PER_MILLION`, `SELF_SERVED_REQUEST_DEFAULTS`);
+3. a parser in `mlgym/agent/parsing.py` if the model replies in its own tool-call format, as Inkling does (`InklingToolCallParser`), set as `output_parser` in `configs/agents/heldout.yaml`;
+4. a short run (`--max_steps 5`) to catch format errors before a full one.
+
+#### How to visualize a trajectory ?
 
 ```bash
-python run.py \
-  --container_type podman \
-  --task_config_path tasks/battleOfSexes.yaml \
-  --model litellm:claude-3-5-sonnet-20240620 \
-  --per_instance_cost_limit 4.00 \
-  --agent_config_path configs/agents/default.yaml \
-  --temp 1 \
-  --gpus 0 \
-  --max_steps 50 \
-  --aliases_file ./dockerfiles/aliases.sh
+python -m mlgym.viewer.build_view --all
 ```
+Then open `trajectories/index.html` in a browser. No server is needed. See `mlgym/viewer/README.md`.
 
-To see a full list of flags, please run `python run.py --help`.
+## Halo rules that shape the design
 
-> [!NOTE]
-> A detailed documentation for all parts of the <span style="font-variant:small-caps;">MLGym</span> framework is under construction. Please stay tuned!
+- Submission cutoff: 10 Dec 2026, 11:59 PM CET.
+- The organizers rerun submissions from a clean checkout of a Halo fork on the public Halo image, with no tokens and nothing installed. Training and evaluation have 30 minutes each, and one `eval_command` runs on the base and tuned models with 3 seeds.
+- Open question: our eval currently uses Docker and a Hugging Face Jobs server. Whether that can run inside the Halo setup is not settled yet.
 
-## Trajectory Visualizer
+## Known issues
 
-<span style="font-variant:small-caps;">MLGym</span> provides a Web UI to inspect the agent trajectories.
+- An episode ends after three malformed model replies in a row, which can waste most of the step budget.
+- The task image is built for ARM (Apple Silicon) and has only been tested there.
+- Library versions in the image are not pinned, so a rebuild can change scores slightly.
 
-```bash
-streamlit run demo/trajectory_visualizer.py -- --trajectory_dir <absolute_path_to_trajectories>
+### Challenges
+Data
 
-# An example
-streamlit run demo/trajectory_visualizer.py -- --trajectory_dir $HOME/Projects/MLGym/trajectories/mlgym_bench_v0
-```
+- House Prices is a public Kaggle dataset, so candidate models may have seen it in training. Anyone with this repo can also regenerate the test prices.
 
-To run the demo for <span style="font-variant:small-caps;">MLGym</span>, use the following command:
+#### Potential post training methods
+LoRA SFT
+DPO
 
-```bash
-streamlit run demo/demo.py
-```
+## Contributing
 
-## Contributions and Maintenance
+Open an issue or a pull request on this repository, branching from `jm-54-house-price`. Run outputs (`trajectories/`) and the hidden prices (`data/**/private`) are gitignored; keep them out of commits.
 
-<span style="font-variant:small-caps;">MLGym</span> was built and is maintained by [GenAI at Meta](https://ai.meta.com/) and [UCSB NLP](http://nlp.cs.ucsb.edu/). We welcome contributions to <span style="font-variant:small-caps;">MLGym</span>. If you are interested in contributing, please see [this document](./CONTRIBUTING.md). Our maintenance plan can be found [here](./MAINTENANCE.md).
+## Built on MLGym
 
-## Citation
-
-If you find this work helpful, please consider citing us using the following:
+This repository is a modified version of [MLGym](https://github.com/facebookresearch/MLGym) by Meta, trimmed to the house-price task. Like MLGym, it is licensed under CC BY-NC 4.0 (Attribution-NonCommercial 4.0 International); see `LICENSE`. Portions from SWE-Agent and Modded-NanoGPT are under the MIT license, and Gymnax and Gymnax-blines under Apache 2.0.
 
 ```tex
 @misc{nathani2025mlgymnewframeworkbenchmark,
@@ -204,7 +155,3 @@ If you find this work helpful, please consider citing us using the following:
       url={https://arxiv.org/abs/2502.14499},
 }
 ```
-
-## License
-
-The majority of this code is licensed under CC-BY-NC 4.0 (Attribution-NonCommercial 4.0 International) license. However portions of the project are available under separate license terms: [SWE-Agent](https://github.com/SWE-agent/SWE-agent?tab=MIT-1-ov-file) and [Modded-NanoGPT](https://github.com/KellerJordan/modded-nanogpt?tab=MIT-1-ov-file) are released under MIT license; [Gymnax](https://github.com/RobertTLange/gymnax?tab=Apache-2.0-1-ov-file) and [Gymnax-blines](https://github.com/RobertTLange/gymnax-blines?tab=Apache-2.0-1-ov-file) are released under Apache 2.0 License.
