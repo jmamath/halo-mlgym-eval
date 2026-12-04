@@ -65,9 +65,9 @@ The model runs on a GPU you rent through Hugging Face Jobs and pay for from your
 ```bash
 hf auth login --force
 ```
-2. Start the server. The output gives a job id; your server's address is `https://<job_id>--8000.hf.jobs/v1`. `--timeout 60m` is a hard stop, so a forgotten job ends by itself after an hour.
+2. Start the server. The output gives a job id; your server's address is `https://<job_id>--8000.hf.jobs/v1`. `--timeout 60m` is a hard stop, so a forgotten job ends by itself after an hour. `--no-enable-prefix-caching` makes the server give the same reply to the same request every time, so a run can be resumed from any step (see issue #1).
 ```bash
-hf jobs run --detach --flavor h200 --timeout 60m --expose 8000 vllm/vllm-openai@sha256:4d062f862c8e905f99e5a0927d2833d042982e39e0ae2287b50e2500d0532cca vllm serve thinkingmachines/Inkling-2-Mini --served-model-name inkling-2-mini --reasoning-parser inkling --max-model-len 131072 --enable-lora --port 8000
+hf jobs run --detach --flavor h200 --timeout 60m --expose 8000 vllm/vllm-openai@sha256:4d062f862c8e905f99e5a0927d2833d042982e39e0ae2287b50e2500d0532cca vllm serve thinkingmachines/Inkling-2-Mini --served-model-name inkling-2-mini --reasoning-parser inkling --max-model-len 131072 --enable-lora --no-enable-prefix-caching --port 8000
 ```
 3. Wait until it answers, about 2.5 minutes. `200` means ready. To follow the startup, use `hf jobs logs -f <job_id>`.
 ```bash
