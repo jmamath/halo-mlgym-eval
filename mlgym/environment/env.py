@@ -22,6 +22,7 @@ import os
 import re
 import shlex
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -1248,7 +1249,9 @@ class MLGymEnv(gym.Env):
                 - error message or empty string
                 - whether syntax is valid
         """
-        output = self._communicate(f"{self.bash_path} -n <<'EOF'\n{input}\nEOF\n")
+        # A fixed delimiter such as EOF would end early on the agent's own heredocs and run the rest.
+        eof = f"MLGYM_SYNTAX_CHECK_{uuid.uuid4().hex}"
+        output = self._communicate(f"{self.bash_path} -n <<'{eof}'\n{input}\n{eof}\n")
         return output, self.returncode == 0
 
     def _setup_workspace(self) -> None:
