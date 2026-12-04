@@ -23,9 +23,9 @@ Results so far (RMSE, lower is better):
 | | Validation | Test |
 |---|---|---|
 | Ridge baseline (`train.py` as given) | 42,555 | 34,570 |
-| Inkling 2 Mini, one run (4 Dec) | 28,365 | 29,045 |
+| Inkling 2 Mini, one 50-step run (4 Dec) | 26,793 | 27,775 |
 
-The Inkling run stopped at step 21 of 50 after three malformed replies in a row (see Known issues). It cost $0.017 at market token prices.
+The Inkling run used all 50 steps, saved 36 versions, and cost $0.05 at market token prices. Its best version came at step 46.
 
 ## The task and how it is scored
 
@@ -123,7 +123,9 @@ Then open `trajectories/index.html` in a browser. No server is needed. See `mlgy
 
 ## Known issues
 
-- An episode ends after three malformed model replies in a row, which can waste most of the step budget.
+- A malformed model reply costs one step; nothing runs, and the model sees the format error next.
+- The file editor's `edit` and `insert` commands are removed, because Inkling could not use them; the model writes files with bash.
+- Late in a run the model tends to nudge one setting at a time, back and forth, which tunes to the validation set.
 - The task image is built for ARM (Apple Silicon) and has only been tested there.
 - Library versions in the image are not pinned, so a rebuild can change scores slightly.
 
