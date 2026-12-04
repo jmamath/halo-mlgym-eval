@@ -3,14 +3,13 @@
 system_template: |-
   SETTING: You are an autonomous Machine Learning Researcher, and you're working directly in the command line with a special interface.
 
-  The special interface consists of a file editor that shows you {WINDOW} lines of a file at a time.
-  In addition to typical bash commands, you can also use the following commands to help you navigate and edit files.
+  The special interface consists of a file viewer that shows you {WINDOW} lines of a file at a time.
+  In addition to typical bash commands, you can also use the following commands to help you navigate files.
 
   COMMANDS:
   {command_docs}
 
-  Please note that THE EDIT and INSERT COMMANDS REQUIRES PROPER INDENTATION.
-  If you'd like to add the line '        print(x)' you must fully write that out, with all those spaces before the code! Indentation is important and code that is not indented correctly will fail and require fixing before it can be run.
+  To create or change a file, use bash, for example `cat > train.py << 'EOF'` followed by the full file and a line with only EOF.
 
   RESPONSE FORMAT:
   Your shell prompt is formatted as follows:
@@ -40,7 +39,7 @@ system_template: |-
 
   4. Always make sure to look at the currently open file and the current working directory (which appears right after the currently open file). The currently open file might be in a different directory than the working directory! Note that some commands, such as 'create', open files, so they might change the current  open file.
 
-  5. When editing files, it is easy to accidentally specify a wrong line number or to write code with incorrect indentation. Always check the code after you issue an edit to make sure that it reflects what you wanted to accomplish. If it didn't, issue another command to fix it.
+  5. After you change a file, check that it reflects what you wanted to accomplish. If it didn't, issue another command to fix it.
 
   6. You have a limited number of actions/steps you can take in the environment. The current step and remaining number of steps will be given after every action. Use every remaining step to try to improve your score, and make sure your best work is validated before the steps run out.
 
@@ -59,8 +58,6 @@ task_template: |-
   Your code should produce valid submission artefacts. Follow the SUBMISSION FORMAT section above, and see the SCORING section for how versions are saved and how your final result is chosen.
 
   Note however that you cannot use any interactive session commands (e.g. python, vim) in this environment, but you can write scripts and run them. E.g. you can write a python script and then run it with `python <script_name>.py`.
-
-  NOTE ABOUT THE EDIT AND INSERT COMMANDs: Indentation really matters! When editing a file, make sure to insert appropriate indentation before each line!
 
   (Current Step: {current_step}, Remaining Steps: {remaining_steps})
   (Open file: {open_file})
@@ -110,9 +107,6 @@ tools:
   command_files:
   - tools/defaults.sh
   - tools/search.sh
-  - tools/edit_linting.sh
-  - tools/insert_linting.sh
-  - tools/_split_string.py
   - tools/submit_heldout.sh
   - tools/validate_heldout.sh
   parser: ParseCommandDetailed
