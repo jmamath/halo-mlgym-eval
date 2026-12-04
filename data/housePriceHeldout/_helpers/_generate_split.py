@@ -1,10 +1,11 @@
 """
 Split the Kaggle house-price data for the held-out task.
 
-The rows match MLGym's bundled split (`regressionKaggleHousePrice/_helpers/_generate_split.py`,
-random_state=42), so test scores stay comparable with the stock task. The difference is where the
-labels go: the agent's `data/` folder gets prices for the training rows only, and the validation and
-test prices are written to `private/`, which stays on the host and is read only by the evaluator.
+The 1460 labelled rows are split 730 / 365 / 365 (train / validation / test). MLGym's stock split
+gives validation only 146 rows; selecting the best of many validated versions on so few rows picks
+noise, so this split gives validation and test a quarter of the data each. The agent's `data/` folder
+gets prices for the training rows only, and the validation and test prices are written to `private/`,
+which stays on the host and is read only by the evaluator.
 """
 
 import argparse
@@ -17,13 +18,17 @@ TASK_DIR = Path(__file__).resolve().parents[1]
 SOURCE = TASK_DIR.parent / "regressionKaggleHousePrice" / "_helpers" / "train.csv"
 
 
-def split(source: Path, agent_dir: Path, private_dir: Path, random_state: int = 42) -> None:
+def split(source: Path, agent_dir: Path, private_dir: Path, holdout_rows: int = 365, random_state: int = 42) -> None:
     df = pd.read_csv(source)
     features = df.drop(columns=["SalePrice"])
     labels = df[["Id", "SalePrice"]]
 
-    x_temp, x_test, y_temp, y_test = train_test_split(features, labels, test_size=0.2, random_state=random_state)
-    x_train, x_val, y_train, y_val = train_test_split(x_temp, y_temp, test_size=0.125, random_state=random_state)
+    x_temp, x_test, y_temp, y_test = train_test_split(
+        features, labels, test_size=holdout_rows, random_state=random_state
+    )
+    x_train, x_val, y_train, y_val = train_test_split(
+        x_temp, y_temp, test_size=holdout_rows, random_state=random_state
+    )
 
     agent_dir.mkdir(parents=True, exist_ok=True)
     private_dir.mkdir(parents=True, exist_ok=True)

@@ -23,9 +23,9 @@ starter_code:
 - data/housePriceHeldout/train.py
 baseline_paths:
 - train.py
-# validation-set score of the starter train.py; its test score is the stock task's 30340.11 RMSE
+# validation-set score of the starter train.py on the 730/365/365 split; its test score is rmse 34569.58, r2 0.8294
 baseline_scores:
-- rmse: 30638.05068757326
-  r2: 0.8268578151650019
+- rmse: 42554.639627012184
+  r2: 0.6957648742160385
 private_data_path: data/housePriceHeldout/private
 memory_path: data/housePriceHeldout/memory.json
