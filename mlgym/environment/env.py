@@ -474,24 +474,18 @@ class MLGymEnv(gym.Env):
             except RuntimeError as er:
                 observation += er.args[1] if len(er.args) > 1 else ""
                 observation += "\nEXECUTION TIMED OUT AND INTERRUPT FAILED. RESTARTING PROCESS."
-                info["exit_status"] = "early_exit"
                 self.logger.warning(f"Failed to interrupt container: {e}\nRESTARTING PROCESS.")
-                self.reset_container()
-                return observation, 0, True, info
+                return self._end_early(observation, info)
         except RuntimeError as e:
             observation += e.args[1] if len(e.args) > 1 else ""
             # ? why do we need to restart the process if commands fail to execute? This seems more related to enigma.
             observation += "\nCOMMAND FAILED TO EXECUTE. RESTARTING PROCESS."
-            info["exit_status"] = "early_exit"
             self.logger.warning(f"Failed to execute command: {e}\nRESTARTING PROCESS.")
-            self.reset_container()
-            return observation, 0, True, info
+            return self._end_early(observation, info)
         except BrokenPipeError:
             observation += "\nBROKEN PIPE ERROR. RESTARTING PROCESS."
-            info["exit_status"] = "early_exit"
             self.logger.exception("Broken pipe error: \nRESTARTING PROCESS.")
-            self.reset_container()
-            return observation, 0, True, info
+            return self._end_early(observation, info)
         except Exception:
             observation += "\nEXECUTION FAILED OR COMMAND MALFORMED"
             self.logger.exception("Unknown exception")
@@ -980,6 +974,16 @@ class MLGymEnv(gym.Env):
         except Exception:
             self.logger.warning(f"Failed to write version {number} to {version_dir}", exc_info=True)
         return number
+
+    def _end_early(self, observation: str, info: AgentInfo) -> tuple[str, float, bool, AgentInfo]:
+        """
+        End the episode after the container failed; a held-out task still scores its best saved version.
+        """
+        info["exit_status"] = "early_exit"
+        self.reset_container()
+        if isinstance(self.task, HeldoutCSVSubmissionTasks):
+            _, _, _, info = self._submit_best_version(info, "early_exit")
+        return observation, 0, True, info
 
     def _submit_best_version(self, info: AgentInfo, action: str) -> tuple[str, float, bool, AgentInfo]:
         """
