@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trajectory Viewer</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.9.0/highlight.min.js"></script>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f9f9f7; --surface: #fcfcfb; --surface-2: #f1f0ec; --surface-3: #e7e6e0;
+  --ink: #0b0b0b; --ink-2: #52514e; --muted: #898781;
+  --grid: #e1e0d9; --axis: #c3c2b7; --border: rgba(11,11,11,0.10);
+  --eval: #2a78d6; --submit: #eb6834; --edit: #4a3aa7; --inspect: #898781; --run: #52514e;
+  --critical: #d03b3b;
+  --chg-l: #fbe5e5; --chg-r: #e3f3e3;
+  --sel: rgba(42,120,214,0.10); --link: #1c5cab;
+  --hl-kw: #8a2bb0; --hl-str: #0a6e3a; --hl-com: #7b7a75; --hl-num: #a55b00; --hl-fn: #1c5cab;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --surface-3: #2c2c2a;
+    --ink: #ffffff; --ink-2: #c3c2b7; --muted: #898781;
+    --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+    --eval: #3987e5; --submit: #d95926; --edit: #9085e9; --inspect: #898781; --run: #c3c2b7;
+    --critical: #e66767;
+    --chg-l: #3a1717; --chg-r: #12301a;
+    --sel: rgba(57,135,229,0.18); --link: #86b6ef;
+    --hl-kw: #d19af0; --hl-str: #7fd19b; --hl-com: #8e8d86; --hl-num: #f0b46a; --hl-fn: #86b6ef;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --page: #0d0d0d; --surface: #1a1a19; --surface-2: #232321; --surface-3: #2c2c2a;
+  --ink: #ffffff; --ink-2: #c3c2b7; --muted: #898781;
+  --grid: #2c2c2a; --axis: #383835; --border: rgba(255,255,255,0.10);
+  --eval: #3987e5; --submit: #d95926; --edit: #9085e9; --inspect: #898781; --run: #c3c2b7;
+  --critical: #e66767;
+  --chg-l: #3a1717; --chg-r: #12301a;
+  --sel: rgba(57,135,229,0.18); --link: #86b6ef;
+  --hl-kw: #d19af0; --hl-str: #7fd19b; --hl-com: #8e8d86; --hl-num: #f0b46a; --hl-fn: #86b6ef;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--ink);
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+a { color: var(--link); }
+.wrap { max-width: 1500px; margin: 0 auto; padding: 16px; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; margin-bottom: 14px; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+h2 { font-size: 15px; margin: 0 0 8px; }
+h3 { font-size: 13px; margin: 14px 0 6px; color: var(--ink-2); text-transform: uppercase; letter-spacing: .04em; }
+.sub { color: var(--ink-2); }
+.muted { color: var(--muted); }
+.small { font-size: 12.5px; }
+.facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin-top: 10px; }
+.facts b { font-variant-numeric: tabular-nums; }
+.chip { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; }
+details > summary { cursor: pointer; font-weight: 600; }
+.tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 10px 0 8px; }
+.tab { border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); border-radius: 6px; padding: 3px 10px; cursor: pointer; font: inherit; font-size: 13px; }
+.tab[aria-selected="true"] { background: var(--ink); color: var(--surface); }
+pre.box { background: var(--surface-2); border-radius: 8px; padding: 10px 12px; overflow: auto; max-height: 460px; margin: 0; white-space: pre; }
+pre.wrapped { white-space: pre-wrap; word-break: break-word; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--ink-2); margin-bottom: 6px; }
+.legend span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+#svgwrap svg { display: block; }
+.tip { position: fixed; pointer-events: none; background: var(--surface); color: var(--ink); border: 1px solid var(--border); border-radius: 8px; padding: 6px 9px; font-size: 12.5px; box-shadow: 0 4px 14px rgba(0,0,0,.15); max-width: 340px; display: none; z-index: 10; }
+.main { display: grid; grid-template-columns: 340px minmax(0,1fr); gap: 14px; align-items: start; }
+@media (max-width: 900px) { .main { grid-template-columns: minmax(0,1fr); } #list { position: static !important; max-height: 45vh !important; } }
+#list { max-height: calc(100vh - 40px); overflow: auto; padding: 6px; position: sticky; top: 10px; }
+.row { display: grid; grid-template-columns: 30px 18px minmax(0,1fr) auto; gap: 6px; align-items: start; padding: 6px; border-radius: 6px; cursor: pointer; }
+.row:hover { background: var(--surface-2); }
+.row.sel { background: var(--sel); }
+.row .n { color: var(--muted); font-variant-numeric: tabular-nums; text-align: right; }
+.row .l1 { font-weight: 600; font-size: 13px; }
+.row .l2 { color: var(--ink-2); font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row .sc { font-variant-numeric: tabular-nums; font-size: 12.5px; color: var(--ink-2); }
+.badge { display: inline-block; font-size: 11.5px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--border); margin-left: 4px; color: var(--ink-2); font-weight: 500; }
+.badge.bad { color: var(--critical); border-color: var(--critical); }
+.dhead { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.nav button { font: inherit; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+.reading { background: var(--surface-2); border-left: 3px solid var(--axis); padding: 8px 12px; border-radius: 4px; margin-top: 10px; font-size: 13px; }
+.reading ul { margin: 4px 0 0; padding-left: 18px; }
+.reading .lab { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.warn { border-left-color: var(--critical); }
+.thought { white-space: pre-wrap; }
+.notapplied { border: 2px solid var(--critical); border-radius: 8px; overflow: hidden; }
+.notapplied > .banner { background: var(--critical); color: #fff; font-weight: 600; padding: 4px 10px; font-size: 12.5px; }
+table.diff { border-collapse: collapse; width: 100%; table-layout: fixed; }
+table.diff td { padding: 0 6px; vertical-align: top; white-space: pre-wrap; word-break: break-word; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; line-height: 1.45; }
+table.diff td.ln { text-align: right; color: var(--muted); user-select: none; }
+table.diff tr.add td.r, table.diff tr.chg td.r { background: var(--chg-r); }
+table.diff tr.del td.l, table.diff tr.chg td.l { background: var(--chg-l); }
+table.diff td.mid { background: var(--grid); padding: 0; }
+.diffwrap { background: var(--surface-2); border-radius: 8px; overflow: auto; max-height: 560px; padding: 6px 0; }
+.skip td { color: var(--muted); text-align: center; font-style: italic; background: var(--surface-3); }
+.hljs-keyword, .hljs-built_in, .hljs-literal { color: var(--hl-kw); }
+.hljs-string { color: var(--hl-str); }
+.hljs-comment { color: var(--hl-com); font-style: italic; }
+.hljs-number { color: var(--hl-num); }
+.hljs-title, .hljs-title.function_ { color: var(--hl-fn); }
+.showall { margin-top: 6px; font: inherit; font-size: 12.5px; border: 1px solid var(--border); background: var(--surface-2); color: var(--ink); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+table.metrics { border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+table.metrics td, table.metrics th { padding: 2px 12px 2px 0; text-align: left; font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card" id="header"></div>
+  <div class="card"><details><summary>Task, evaluator, and agent prompt</summary><div id="task"></div></details></div>
+  <div class="card" id="timeline"></div>
+  <div class="main">
+    <div class="card" id="list"></div>
+    <div class="card" id="detail"></div>
+  </div>
+</div>
+<div class="tip" id="tip"></div>
+<script>const DATA = __DATA__;</script>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const md = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
+const hl = (code) => (window.hljs ? hljs.highlight(code, {language: "python", ignoreIllegals: true}).value : esc(code));
+const E = DATA.events, F = DATA.files, M = DATA.measurements, T = DATA.task, C = T.config, R = DATA.run;
+const PRIMARY = C.metrics.primary, LOWER = C.metrics.direction === "lower";
+const ARTIFACTS = DATA.artifacts || [];
+const HELD = !!R.held_out;
+const fmt = (x) => x == null ? "—" : (Math.abs(x) >= 1000 ? Number(x).toLocaleString(undefined, {maximumFractionDigits: 0}) : Number(x).toPrecision(5));
+const version = (file, v) => (F[file] || [])[v];
+let sel = 0;
+
+// ---------- event classes ----------
+function evClass(e) {
+  if (e.kind === "other" && e.new_version && e.target) return "edit";
+  if (e.kind === "edit") {
+    if (e.outcome !== "applied") return "editbad";
+    return e.new_version ? "edit" : "editnoop";
+  }
+  if (e.kind === "evaluate") return e.outcome === "scored" ? "evaluate" : "evalfail";
+  if (e.kind === "run") return e.outcome === "error" ? "runerr" : "run";
+  if (e.kind === "inspect") return "inspect";
+  if (e.kind === "submit") return "submit";
+  return "other";
+}
+function glyph(cls, s = 12) {
+  const h = s / 2, svg = (inner) => `<svg width="${s}" height="${s}" viewBox="0 0 ${s} ${s}" aria-hidden="true">${inner}</svg>`;
+  switch (cls) {
+    case "inspect": return svg(`<circle cx="${h}" cy="${h}" r="${h-2}" fill="none" stroke="var(--inspect)" stroke-width="2"/>`);
+    case "other": return svg(`<circle cx="${h}" cy="${h}" r="2.5" fill="var(--inspect)"/>`);
+    case "edit": return svg(`<rect x="1" y="1" width="${s-2}" height="${s-2}" rx="2" fill="var(--edit)"/>`);
+    case "editnoop": return svg(`<rect x="2" y="2" width="${s-4}" height="${s-4}" rx="2" fill="none" stroke="var(--edit)" stroke-width="2"/>`);
+    case "editbad": return svg(`<path d="M2 2L${s-2} ${s-2}M${s-2} 2L2 ${s-2}" stroke="var(--critical)" stroke-width="2.4" stroke-linecap="round"/>`);
+    case "evaluate": return svg(`<circle cx="${h}" cy="${h}" r="${h-1}" fill="var(--eval)"/>`);
+    case "evalfail": return svg(`<circle cx="${h}" cy="${h}" r="${h-2}" fill="none" stroke="var(--critical)" stroke-width="2"/><path d="M${h-2.2} ${h-2.2}L${h+2.2} ${h+2.2}" stroke="var(--critical)" stroke-width="2"/>`);
+    case "run": return svg(`<path d="M2 1L${s-1} ${h}L2 ${s-1}Z" fill="var(--run)"/>`);
+    case "runerr": return svg(`<path d="M2.5 2L${s-2} ${h}L2.5 ${s-2}Z" fill="none" stroke="var(--critical)" stroke-width="1.8" stroke-linejoin="round"/>`);
+    case "submit": return svg(`<path d="M${h} 0.5L${s-0.5} ${h}L${h} ${s-0.5}L0.5 ${h}Z" fill="var(--submit)"/>`);
+  }
+  return "";
+}
+function title(e) {
+  const base = baseTitle(e);
+  if (e.validates) return `${base} + validate${e.saved_version != null ? ` → version ${e.saved_version}` : e.validate_failed ? " (failed)" : ""}`;
+  if (e.saved_version != null) return `${base} → version ${e.saved_version}`;
+  if (e.test_of != null) return `${base}: test score of version ${e.test_of}`;
+  return base;
+}
+function baseTitle(e) {
+  const c = evClass(e), t = e.target ? ` ${e.target}` : "";
+  switch (c) {
+    case "inspect": return e.cmd === "open" ? `Open${t}` : `Inspect: ${e.action.split("\n")[0].slice(0, 50)}`;
+    case "edit": return `${e.kind === "edit" ? "Edit" : "Write"}${t} → r${e.new_version[1]}`;
+    case "editnoop": return `Edit${t} (no change)`;
+    case "editbad": return `Edit${t} (${e.outcome})`;
+    case "evaluate": return "Validate";
+    case "evalfail": return "Validate (failed)";
+    case "run": case "runerr": return `Run${t}${e.script_version != null ? ` r${e.script_version}` : ""}${c === "runerr" ? " (error)" : ""}`;
+    case "submit": return e.synthetic ? "Submission (end of run)" : "Submit";
+  }
+  return e.action.split("\n")[0].slice(0, 60);
+}
+const measurementAt = (i) => M.find(m => m.step === i);
+
+// ---------- header ----------
+function renderHeader() {
+  const ms = R.model_stats || {}, S = DATA.summary;
+  const base = T.baseline[PRIMARY];
+  const status = R.in_progress ? `<span class="chip" style="background:var(--eval);color:#fff">in progress</span>` : `<span class="chip">${esc(R.exit_status)}</span>`;
+  $("#header").innerHTML = `
+    <div class="small"><a href="${esc(R.index_href)}">← All trajectories</a></div>
+    <h1>${esc(T.name)} <span class="sub" style="font-weight:400">· ${esc(R.model)} · run ${R.run_index}</span></h1>
+    <div class="sub small"><code>${esc(R.run_path)}</code> · status ${status} · page built ${esc(R.built_at)}${R.in_progress ? " (rebuild to see new steps)" : ""}</div>
+    <div class="facts">
+      <span><b>${R.n_steps}</b> steps</span>
+      <span><b>${S.n_scored}</b> scored validations${S.n_failed ? `, <b>${S.n_failed}</b> failed` : ""}</span>
+      <span>Best validation: <b>${fmt(S.best)}</b></span>
+      <span>${HELD ? `Test score${R.selected_version != null ? ` (version ${R.selected_version})` : ""}` : "Submission score"}: <b>${fmt(S.final)}</b></span>
+      <span>Metric: <b>${esc(PRIMARY)}</b>, ${LOWER ? "lower" : "higher"} is better</span>
+      <span>Baseline: <b>${fmt(base)}</b> <span class="muted">(from ${esc(T.settings_source)})</span></span>
+    </div>
+    <div class="facts muted small">
+      <span>Scores: ${esc(R.alignment)}</span>
+      <span>Run totals only (not attributable to steps): cost $${(ms.total_cost ?? 0).toFixed(4)} ·
+      ${(ms.tokens_sent ?? 0).toLocaleString()} tokens sent · ${(ms.tokens_received ?? 0).toLocaleString()} received · ${ms.api_calls ?? "?"} API calls</span>
+    </div>`;
+}
+
+// ---------- task panel ----------
+function renderTask() {
+  const baseRows = Object.entries(T.baseline).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${fmt(v)}</td></tr>`).join("");
+  const scored = HELD
+    ? `<code>validate</code> runs <code>train.py</code> with fixed seeds, scores the <code>${esc(C.submission_file)}</code> it writes, and saves the workspace as a numbered version. The viewer reads each saved version's files, so the evaluated code is exact.`
+    : `The evaluator scores <code>${esc(C.submission_file)}</code>, which a script writes when it runs. Each validation is linked to the most recent script run before it; the record does not confirm that this run wrote the scored file.`;
+  const tabs = [
+    ["Description", `<pre class="box wrapped">${esc(T.description)}</pre>`],
+    ["Metric", `<div class="reading" style="margin-top:0"><b>${esc(PRIMARY)}</b> (${LOWER ? "lower" : "higher"} is better): ${esc(C.metrics.meaning)}<br><br>${scored}
+      <table class="metrics"><tr><th colspan="2">Baseline from the task config</th></tr>${baseRows}</table></div>`],
+    ...Object.entries(T.files).map(([name, text]) => [name, `<pre class="box">${hl(text)}</pre>`]),
+    ["System prompt", `<pre class="box wrapped">${esc(T.system_prompt)}</pre>`],
+    ["First user message", `<pre class="box wrapped">${esc(T.first_user_message)}</pre>`],
+  ];
+  $("#task").innerHTML = `<div class="tabs">${tabs.map((t, i) => `<button class="tab" data-i="${i}" aria-selected="${i===0}">${esc(t[0])}</button>`).join("")}</div><div id="taskbody">${tabs[0][1]}</div>`;
+  $("#task").querySelectorAll(".tab").forEach(b => b.onclick = () => {
+    $("#task").querySelectorAll(".tab").forEach(x => x.setAttribute("aria-selected", x === b));
+    $("#taskbody").innerHTML = tabs[+b.dataset.i][1];
+  });
+}
+
+// ---------- timeline ----------
+let geom = null;
+function renderTimeline() {
+  $("#timeline").innerHTML = `<h2>Timeline</h2>
+    <div class="legend">
+      <span>${glyph("evaluate")} Validation score</span>
+      <span>${glyph("submit")} ${HELD ? "Test score of the selected version" : "Submission score"}</span>
+      ${HELD ? `<span><svg width="14" height="14"><circle cx="7" cy="7" r="6" fill="none" stroke="var(--submit)" stroke-width="2"/></svg> Selected version (best validation)</span>` : ""}
+      <span>${glyph("evalfail")} Validation failed (no score)</span>
+      <span><svg width="18" height="10"><line x1="0" y1="5" x2="18" y2="5" stroke="var(--muted)" stroke-width="1.5"/></svg> Baseline</span>
+      <span><svg width="18" height="10"><path d="M1 8 Q9 0 17 8" fill="none" stroke="var(--submit)" stroke-width="1.5"/></svg> Same version evaluated again</span>
+    </div>
+    <div class="legend">
+      <span>${glyph("inspect")} Read</span>
+      <span>${glyph("other")} Other command</span>
+      <span>${glyph("edit")} Edit → new version</span>
+      <span>${glyph("editnoop")} Edit, no change</span>
+      <span>${glyph("editbad")} Edit not applied</span>
+      <span>${glyph("run")} Run script</span>
+      <span>${glyph("runerr")} Run with error</span>
+    </div>
+    <div id="svgwrap"></div>
+    <div class="small sub" style="margin-top:6px">Scores appear only where an evaluation happened; points are not joined.
+      The x-axis is step order, not time. Each file row shows which revision (r0, r1, …) of that file is current; ★ marks files saved with a scored version, and files that were only read have no row. Click any mark to open its step.</div>`;
+  drawTimeline();
+}
+function drawTimeline() {
+  const W = Math.max(640, $("#svgwrap").clientWidth), n = E.length;
+  // A row per scored file and per file that changed; files only read stay in the step details.
+  const files = Object.keys(F).filter(f => ARTIFACTS.includes(f) || F[f].length > 1);
+  const L = 150, Rm = 14, top = 10, chartH = 200;
+  const rowH = 22, filesY = top + chartH + 26, stripY = filesY + files.length * (rowH + 4) + 6, stripH = 18, H = stripY + stripH + 8;
+  const cw = (W - L - Rm) / n, x = (i) => L + (i + 0.5) * cw;
+  const vals = M.map(m => m.value); if (T.baseline[PRIMARY] != null) vals.push(T.baseline[PRIMARY]);
+  let lo = vals.length ? Math.min(...vals) : 0, hi = vals.length ? Math.max(...vals) : 1;
+  if (hi === lo) { hi += Math.abs(hi) * 0.05 || 1; lo -= Math.abs(lo) * 0.05 || 1; }
+  const pad = (hi - lo) * 0.12; lo -= pad; hi += pad;
+  const y = (v) => top + chartH - (v - lo) / (hi - lo) * chartH;
+  geom = {L, cw, top, H};
+  let s = `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Scores, file versions, and events by step">`;
+  s += `<rect id="selcol" x="${x(sel) - cw/2}" y="${top}" width="${cw}" height="${H - top - 4}" fill="var(--sel)"/>`;
+  // y ticks: about five round values
+  const span = hi - lo, raw = span / 5, mag = Math.pow(10, Math.floor(Math.log10(raw))), stepT = [1, 2, 5, 10].map(k => k * mag).find(k => span / k <= 6);
+  for (let t = Math.ceil(lo / stepT) * stepT; t <= hi; t += stepT)
+    s += `<line x1="${L}" x2="${W-Rm}" y1="${y(t)}" y2="${y(t)}" stroke="var(--grid)"/><text x="${L-8}" y="${y(t)+4}" text-anchor="end" font-size="11" fill="var(--muted)" style="font-variant-numeric:tabular-nums">${fmt(t)}</text>`;
+  s += `<text x="${L-70}" y="${top + chartH/2}" font-size="11.5" fill="var(--ink-2)" text-anchor="middle" transform="rotate(-90 ${L-70} ${top + chartH/2})">${esc(PRIMARY)} ${LOWER ? "↓ lower" : "↑ higher"} is better</text>`;
+  const base = T.baseline[PRIMARY];
+  if (base != null) s += `<line x1="${L}" x2="${W-Rm}" y1="${y(base)}" y2="${y(base)}" stroke="var(--muted)" stroke-width="1.5"/>
+    <text x="${W-Rm-4}" y="${y(base)-5}" text-anchor="end" font-size="11" fill="var(--ink-2)">baseline ${fmt(base)}</text>`;
+  M.forEach(m => m.same_version_steps.filter(o => o > m.step).forEach(o => {
+    const m2 = measurementAt(o), x1 = x(m.step), x2 = x(o), y1 = y(m.value), y2 = y(m2.value);
+    s += `<path d="M${x1} ${y1} Q${(x1+x2)/2} ${Math.min(y1, y2) - 22} ${x2} ${y2}" fill="none" stroke="var(--submit)" stroke-width="1.5"/>`;
+  }));
+  M.forEach(m => {
+    const cx = x(m.step), cy = y(m.value);
+    if (m.kind !== "submit" && m.saved_version != null && m.saved_version === R.selected_version)
+      s += `<circle cx="${cx}" cy="${cy}" r="9" fill="none" stroke="var(--submit)" stroke-width="2"/>`;
+    const mark = m.kind === "submit"
+      ? `<path d="M${cx} ${cy-7}L${cx+7} ${cy}L${cx} ${cy+7}L${cx-7} ${cy}Z" fill="var(--submit)" stroke="var(--surface)" stroke-width="2"/>`
+      : `<circle cx="${cx}" cy="${cy}" r="5" fill="var(--eval)" stroke="var(--surface)" stroke-width="2"/>`;
+    s += hit(m.step, `${mark}<circle cx="${cx}" cy="${cy}" r="11" fill="transparent"/>`);
+  });
+  DATA.failed_validations.forEach(i => {
+    const g = glyph("evalfail", 12).replace("<svg ", `<svg x="${x(i)-6}" y="${top+chartH-16}" `);
+    s += hit(i, g);
+  });
+  s += `<line x1="${L}" x2="${W-Rm}" y1="${top+chartH}" y2="${top+chartH}" stroke="var(--axis)"/>`;
+  const every = n > 80 ? 10 : 5;
+  for (let i = 0; i < n; i += every) s += `<text x="${x(i)}" y="${top+chartH+15}" text-anchor="middle" font-size="11" fill="var(--muted)">${i}</text>`;
+  // one version row per tracked file
+  files.forEach((name, r) => {
+    const yy = filesY + r * (rowH + 4), vs = F[name];
+    const label = name.length > 18 ? name.slice(0, 17) + "…" : name;
+    s += `<text x="${L-8}" y="${yy+15}" text-anchor="end" font-size="11" fill="var(--ink-2)" ${ARTIFACTS.includes(name) ? 'font-weight="700"' : ""}>${esc(label)}${ARTIFACTS.includes(name) ? " ★" : ""}</text>`;
+    vs.forEach((v, k) => {
+      const start = v.step, end = k + 1 < vs.length ? vs[k+1].step : n, x0 = x(start) - cw/2, w = Math.max(cw, (end - start) * cw);
+      s += hit(v.step, `<rect x="${x0+1}" y="${yy}" width="${Math.max(1, w-2)}" height="${rowH}" rx="3" fill="${k % 2 ? "var(--surface-3)" : "var(--surface-2)"}" stroke="var(--border)"/>
+        ${w > 24 ? `<text x="${x0 + w/2}" y="${yy+15}" text-anchor="middle" font-size="11" fill="var(--ink-2)">r${v.v}</text>` : ""}`,
+        `<b>${esc(name)} r${v.v}</b>: current from step ${start} to ${end-1}. ${esc(v.source)}.`);
+    });
+  });
+  s += `<text x="${L-8}" y="${stripY+13}" text-anchor="end" font-size="11" fill="var(--ink-2)">events</text>`;
+  E.forEach(e => {
+    const g = glyph(evClass(e), 12).replace("<svg ", `<svg x="${x(e.i)-6}" y="${stripY+3}" `);
+    s += hit(e.i, `<rect x="${x(e.i)-cw/2}" y="${stripY}" width="${cw}" height="${stripH}" fill="transparent"/>${g}`);
+  });
+  s += `</svg>`;
+  $("#svgwrap").innerHTML = s;
+  $("#svgwrap").querySelectorAll(".hit").forEach(g => {
+    g.onmousemove = (ev) => { const t = $("#tip"); t.innerHTML = g.dataset.tip; t.style.display = "block";
+      t.style.left = Math.min(ev.clientX + 14, innerWidth - 350) + "px"; t.style.top = (ev.clientY + 14) + "px"; };
+    g.onmouseleave = () => $("#tip").style.display = "none";
+    g.onclick = () => select(+g.dataset.step);
+  });
+}
+function hit(step, inner, tip) {
+  return `<g class="hit" data-step="${step}" data-tip="${esc(tip || tipFor(step))}" style="cursor:pointer">${inner}</g>`;
+}
+function tipFor(i) {
+  const e = E[i], m = measurementAt(i);
+  let t = `<b>Step ${i}</b> · ${esc(title(e))}`;
+  if (e.saved_version != null) t += ` · saved as version ${e.saved_version}${e.saved_version === R.selected_version ? " (selected)" : ""}`;
+  if (e.test_of != null) t += ` · test score of version ${e.test_of}`;
+  if (m) t += "<br>" + Object.entries(m.metrics).map(([k, v]) => `${esc(k)} ${fmt(v)}`).join(" · ");
+  if (m && m.same_version_steps.length) t += `<br>Same version also evaluated at step ${m.same_version_steps.join(", ")}`;
+  return t;
+}
+
+// ---------- event list ----------
+function renderList() {
+  $("#list").innerHTML = `<h2 style="padding:4px 6px 0">Events</h2>` + E.map(e => {
+    const c = evClass(e), m = measurementAt(e.i);
+    const first = (e.before ?? e.thought).split("\n").find(l => l.trim()) || "";
+    return `<div class="row" data-i="${e.i}" id="row${e.i}">
+      <span class="n">${e.synthetic ? "end" : e.i}</span><span style="padding-top:3px">${glyph(c)}</span>
+      <span><div class="l1">${esc(title(e))}${c === "editbad" ? `<span class="badge bad">✕ not applied</span>` : ""}</div>
+      <div class="l2">${esc(first)}</div></span>
+      <span class="sc">${m ? fmt(m.value) : ""}</span></div>`;
+  }).join("");
+  $("#list").querySelectorAll(".row").forEach(r => r.onclick = () => select(+r.dataset.i));
+}
+
+// ---------- detail ----------
+function diffTable(rows, ctx = 3) {
+  const changed = rows.map(r => r[0] !== "eq");
+  const keep = rows.map((_, i) => changed.slice(Math.max(0, i - ctx), i + ctx + 1).some(Boolean));
+  let out = "", skipped = 0;
+  const flush = () => { if (skipped) { out += `<tr class="skip"><td colspan="5">${skipped} unchanged line${skipped > 1 ? "s" : ""}</td></tr>`; skipped = 0; } };
+  rows.forEach((r, i) => {
+    if (!keep[i]) { skipped++; return; }
+    flush();
+    out += `<tr class="${r[0]}"><td class="ln">${r[1] ?? ""}</td><td class="l">${r[2] != null ? hl(r[2]) : ""}</td><td class="mid"></td><td class="ln">${r[3] ?? ""}</td><td class="r">${r[4] != null ? hl(r[4]) : ""}</td></tr>`;
+  });
+  flush();
+  if (!out) out = `<tr class="skip"><td colspan="5">no line differences</td></tr>`;
+  return `<div class="diffwrap"><table class="diff"><colgroup><col style="width:38px"><col><col style="width:1px"><col style="width:38px"><col></colgroup>${out}</table></div>`;
+}
+function longPre(text, id, limit = 40) {
+  const lines = text.split("\n");
+  if (lines.length <= limit) return `<pre class="box">${esc(text)}</pre>`;
+  window["_full_" + id] = text;
+  return `<pre class="box" id="${id}">${esc(lines.slice(0, limit).join("\n"))}</pre>
+    <button class="showall" onclick="document.getElementById('${id}').textContent = window['_full_${id}']; this.remove()">Show all ${lines.length} lines</button>`;
+}
+function codeBlock(v) {
+  return v.lines == null ? `<div class="reading" style="margin-top:0">Content not recovered from the record.</div>` : `<pre class="box">${hl(v.lines.join("\n"))}</pre>`;
+}
+function versionView(file, vnum, heading) {
+  const v = version(file, vnum);
+  if (!v) return "";
+  const id = `av${Math.random().toString(36).slice(2, 8)}`;
+  const hasDiff = v.diff && v.prev_v != null;
+  const out = `<h3>${heading}</h3>
+    <div class="small muted">Source: ${md(v.source)}${v.check ? ` · reconstruction check: <b>${esc(v.check)}</b>` : ""}</div>
+    <div class="tabs">${hasDiff ? `<button class="tab" aria-selected="true" data-av="${id}" data-mode="diff">Change from r${v.prev_v}</button>` : ""}<button class="tab" aria-selected="${!hasDiff}" data-av="${id}" data-mode="full">Full r${v.v}</button></div>
+    <div id="${id}">${hasDiff ? diffTable(v.diff) : codeBlock(v)}</div>`;
+  setTimeout(() => document.querySelectorAll(`[data-av="${id}"]`).forEach(b => b.onclick = () => {
+    document.querySelectorAll(`[data-av="${id}"]`).forEach(x => x.setAttribute("aria-selected", x === b));
+    document.getElementById(id).innerHTML = b.dataset.mode === "diff" ? diffTable(v.diff) : codeBlock(v);
+  }));
+  return out;
+}
+function artifactSection(e) {
+  const c = evClass(e);
+  let out = "";
+  if (e.new_version) {
+    const [file, v] = e.new_version;
+    out += versionView(file, v, `${esc(file)}: new revision r${v}`);
+  }
+  if (c === "editbad" && e.proposal_diff) {
+    out += `<h3>Proposed change to ${esc(e.target)}</h3><div class="notapplied"><div class="banner">✕ Not applied — ${esc(e.target)} stays at r${e.version_map[e.target]}</div>${diffTable(e.proposal_diff)}</div>`;
+  }
+  if (e.kind === "evaluate" || e.kind === "submit" || e.validates) {
+    const m = measurementAt(e.i), ev = e.evaluated || {};
+    let what = "";
+    if (ev.saved != null) {
+      const fl = Object.entries(ev.files || {});
+      what = ev.test
+        ? `Saved version ${ev.saved}, scored on the hidden test prices because it has the best validation ${esc(PRIMARY)}. It was saved at <a href="#" onclick="select(${(E.find(x => x.saved_version === ev.saved) || {}).i});return false">step ${(E.find(x => x.saved_version === ev.saved) || {}).i}</a>.`
+        : `Saved version ${ev.saved}${ev.saved === R.selected_version ? " (later selected for the test score)" : ""}: the workspace after <code>validate</code> ran <code>train.py</code>.`;
+      if (fl.length) what += ` Files: ${fl.map(([f, v]) => `<code>${esc(f)}</code> r${v}`).join(", ")}.`;
+    } else if (ev.file) {
+      what = ev.v == null ? `<code>${esc(ev.file)}</code>, whose content was not recovered at this point.`
+        : `<code>${esc(ev.file)}</code> r${ev.v}${ev.uncertain ? " (uncertain: a command may have changed the file since its last display)" : ""}.`;
+    } else if (ev.run) {
+      what = `<code>${esc(C.submission_file)}</code>. The most recent script run before this step is <code>${esc(ev.run.script)}</code>${ev.run.version != null ? ` r${ev.run.version}` : ""} at <a href="#" onclick="select(${ev.run.step});return false">step ${ev.run.step}</a>${ev.run.outcome === "error" ? ", whose output contains a traceback" : ""}. The record does not confirm that this run wrote the scored file.`;
+    } else if (C.scored_object === "run_output") {
+      what = `<code>${esc(C.submission_file)}</code>. No script run precedes this step.`;
+    }
+    if (what) out += `<h3>Evaluated object</h3><div class="reading" style="margin-top:0">${what}
+      ${m ? `<table class="metrics">${Object.entries(m.metrics).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${fmt(v)}</td><td class="muted">${k in T.baseline ? `baseline ${fmt(T.baseline[k])}` : ""}</td></tr>`).join("")}</table>` : ""}
+      ${m && m.same_version_steps.length ? `<div>The same version was also evaluated at ${m.same_version_steps.map(s => `step ${s} (${fmt(measurementAt(s).value)})`).join(", ")}.</div>` : ""}</div>`;
+    if (ev.file && ev.v != null && !e.new_version) out += versionView(ev.file, ev.v, `${esc(ev.file)} r${ev.v} as evaluated`);
+    if (ev.saved != null) Object.entries(ev.files || {}).forEach(([f, v]) => {
+      if (!(e.new_version && e.new_version[0] === f && e.new_version[1] === v)) out += versionView(f, v, `${esc(f)} r${v} in version ${ev.saved}`);
+    });
+  }
+  if (e.kind === "run" && e.script_version != null) out += versionView(e.target, e.script_version, `${esc(e.target)} r${e.script_version} as run`);
+  const vm = Object.entries(e.version_map || {});
+  if (vm.length) out += `<h3>Tracked files after this step</h3><div class="small sub">${vm.map(([f, v]) => `<code>${esc(f)}</code> ${v == null ? "—" : "r" + v}`).join(" · ")}</div>`;
+  return out;
+}
+// The model's response in its original order: text, executed command, any text after it.
+function responseSection(e) {
+  if (e.synthetic) return "";
+  const command = (e.cmd === "edit" || e.cmd === "insert" || e.cmd === "create") && e.action.includes("\n")
+    ? `<details><summary style="font-weight:500"><code>${esc(e.action.split("\n")[0])}</code> <span class="muted">· ${e.action.split("\n").length - 2} lines of text</span></summary><pre class="box" style="margin-top:6px">${hl(e.action)}</pre></details>`
+    : longPre(e.action, "act" + e.i);
+  if (e.before === undefined) {
+    return `<h3>Model response</h3><div class="muted small">No command was executed from this response; recorded action: <code>${esc(e.action.split("\n")[0])}</code>.</div>
+      ${e.response ? longPre(e.response, "resp" + e.i) : '<div class="muted">(empty)</div>'}`;
+  }
+  return `<h3>Model response</h3>
+    <div class="thought">${esc(e.before) || '<span class="muted">(no text before the command)</span>'}</div>
+    <div class="lab small muted" style="margin:10px 0 4px">Executed command</div>${command}
+    ${e.after ? `<div class="reading warn"><div class="lab">Written after the command, before the observation</div><div class="thought">${esc(e.after)}</div></div>` : ""}`;
+}
+function renderDetail() {
+  const e = E[sel];
+  $("#detail").innerHTML = `
+    <div class="dhead"><h2 style="margin:0">${e.synthetic ? "End of run" : `Step ${e.i}`} · ${esc(title(e))}</h2>
+      <span class="nav"><button id="prev" ${sel === 0 ? "disabled" : ""}>← Prev</button> <button id="next" ${sel === E.length - 1 ? "disabled" : ""}>Next →</button></span></div>
+    <div class="muted small">Command execution ${e.exec_time != null ? e.exec_time.toFixed(2) + " s" : "not recorded"} (excludes model generation time) · open file before the step: <code>${esc(e.open_file)}</code></div>
+    ${e.notes.length ? `<div class="reading"><div class="lab">Viewer's reading of the record</div><ul>${e.notes.map(n => `<li>${md(n)}</li>`).join("")}</ul></div>` : ""}
+    ${responseSection(e)}
+    <h3>Observation</h3>${e.observation ? longPre(e.observation, "obs" + e.i) : '<div class="muted">(empty)</div>'}
+    ${artifactSection(e)}`;
+  $("#prev").onclick = () => select(sel - 1);
+  $("#next").onclick = () => select(sel + 1);
+}
+function select(i) {
+  if (i < 0 || i >= E.length) return;
+  sel = i;
+  document.querySelectorAll(".row.sel").forEach(r => r.classList.remove("sel"));
+  const row = $("#row" + i); row.classList.add("sel"); row.scrollIntoView({block: "nearest"});
+  const col = $("#selcol"); if (col && geom) col.setAttribute("x", geom.L + i * geom.cw);
+  renderDetail();
+}
+document.addEventListener("keydown", (ev) => {
+  if (ev.key === "ArrowRight" || ev.key === "j") select(sel + 1);
+  if (ev.key === "ArrowLeft" || ev.key === "k") select(sel - 1);
+});
+renderHeader(); renderTask(); renderTimeline(); renderList(); select(0);
+let rt; addEventListener("resize", () => { clearTimeout(rt); rt = setTimeout(() => { drawTimeline(); select(sel); }, 150); });
+</script>
+</body>
+</html>

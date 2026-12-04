@@ -1,0 +1,17 @@
+# Viewer configuration for the held-out house-price task.
+# `validate` runs train.py with fixed seeds, scores validation_submission.csv on
+# the hidden validation prices, and saves the workspace as a numbered version.
+# The viewer reads each saved version's files from versions/vNNN/workspace.tar.gz,
+# so the scored code is known exactly.
+scored_object: saved_version
+submission_file: validation_submission.csv
+metrics:
+  primary: rmse
+  direction: lower
+  meaning: >-
+    Root mean squared error of the SalePrice predictions. Validation scores use
+    the hidden validation prices. At the end of the run, the saved version with
+    the best validation RMSE is scored once on the hidden test prices; that test
+    score is the run's result.
+  secondary: [r2]
+show_files: [train.py]

@@ -1,0 +1,15 @@
+# Viewer configuration for MLGym's stock Kaggle house-price task.
+# The scored object is submission.csv, written by running a training script.
+# No edited file is scored directly, so the viewer links each validation to the
+# most recent script run before it.
+scored_object: run_output
+submission_file: submission.csv
+metrics:
+  primary: rmse
+  direction: lower
+  meaning: >-
+    Root mean squared error of the SalePrice predictions in submission.csv
+    against the held-out labels in data/answer.csv. The score evaluates the
+    prediction file present at validation time, not the scripts directly.
+  secondary: [r2]
+show_files: [evaluate.py, baseline.py]
