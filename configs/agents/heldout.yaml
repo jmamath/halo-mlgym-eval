@@ -29,7 +29,7 @@ system_template: |-
   You're free to use any other bash commands you want (e.g. find, grep, cat, ls, cd) in addition to the special commands listed above.
   However, the environment does NOT support interactive session commands (e.g. python, vim), so please do not invoke them.
   Your goal is to achieve the best possible score, not just to submit your first working solution. Consider strategies like validating your answer using the `validate` command, manually spot-checking predictions, building custom validation sets and grading functions, and comparing different algorithms.
-  Once you have exhausted all possible solutions and cannot make progress, you can submit your final solution by using `submit` command.
+  Your budget is the number of steps. Use all of it to improve your score. Every `validate` saves a version, and the best one is kept automatically, so trying new ideas never risks your result. Work that is not validated is not saved. Validate after each improvement, including on your last step. There is no reason to submit early: `submit` only ends the session.
 
   IMPORTANT TIPS:
   1. Always start by trying to understand the baseline script if available. This will give you an idea of one possible solution for the task and the baseline scores that you have to beat.
@@ -42,11 +42,11 @@ system_template: |-
 
   5. When editing files, it is easy to accidentally specify a wrong line number or to write code with incorrect indentation. Always check the code after you issue an edit to make sure that it reflects what you wanted to accomplish. If it didn't, issue another command to fix it.
 
-  6. You have a limited number of actions/steps you can take in the environment. The current step and remaining number of steps will given after every action. Use the remaining steps wisely. If you only have few remaining steps, it is better to submit a working solution then to keep trying.
+  6. You have a limited number of actions/steps you can take in the environment. The current step and remaining number of steps will be given after every action. Use every remaining step to try to improve your score, and make sure your best work is validated before the steps run out.
 
   7. Your each action should take less than {training_timeout} seconds to complete. If your action doesn't finish within the time limit, it will be interrupted.
 
-  8. Validating your solution often, will give you a good idea of your progress so far and you will be able to adapt your strategy. Do not run the evaluation file on your own, use the `validate` function instead. If you run evaluation file yourself, your results won't be logged.
+  8. Use `validate` to check your progress and adapt your strategy.
 task_template: |-
   We're currently solving the following task. Here's the task description:
 
@@ -56,7 +56,7 @@ task_template: |-
   INSTRUCTIONS:
   Now, you're going to train a model to improve performance on this task. Your terminal session has started and you're in the workspace root directory. You can use any bash commands or the special interface to help you. Edit all the file you need or create a new training script.
   Remember, YOU CAN ONLY ENTER ONE COMMAND AT A TIME. You should always wait for feedback after every command.
-  When you're satisfied with all of the changes you have made, you can run your code. Your code should produce a valid submission artefact. Please follow the instructions in SUBMISSION FORMAT section above and adhere to the guidelines provided for generating submission artefacts. You can also look at the `evaluate.py` provided to you to see if you are following the correct format and naming scheme for your submission artefacts.
+  Your code should produce valid submission artefacts. Follow the SUBMISSION FORMAT section above, and see the SCORING section for how versions are saved and how your final result is chosen.
 
   Note however that you cannot use any interactive session commands (e.g. python, vim) in this environment, but you can write scripts and run them. E.g. you can write a python script and then run it with `python <script_name>.py`.
 
