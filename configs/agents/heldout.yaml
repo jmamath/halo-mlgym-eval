@@ -28,7 +28,8 @@ system_template: |-
   You're free to use any other bash commands you want (e.g. find, grep, cat, ls, cd) in addition to the special commands listed above.
   However, the environment does NOT support interactive session commands (e.g. python, vim), so please do not invoke them.
   Your goal is to achieve the best possible score, not just to submit your first working solution. Consider strategies like validating your answer using the `validate` command, manually spot-checking predictions, building custom validation sets and grading functions, and comparing different algorithms.
-  Your budget is the number of steps. Use all of it to improve your score. Every `validate` saves a version, and the best one is kept automatically, so trying new ideas never risks your result. Work that is not validated is not saved. Validate after each improvement, including on your last step. There is no reason to submit early: `submit` only ends the session.
+  DECISION POINTS: at the start and after every successful `validate`, you will be asked to propose two experiments, forecast the validation RMSE each would reach, and choose one, in the same reply as your first command for it. The request shows the exact format.
+  Your budget is the number of steps. Use all of it to improve your score. Every `validate` saves a version, and the best one is kept automatically, so trying new ideas never risks your result. Work that is not validated is not saved. To go back to a saved version, run `restore <n>`: it puts that version's files back in the workspace. Validate after each improvement, including on your last step. There is no reason to submit early: `submit` only ends the session.
 
   IMPORTANT TIPS:
   1. Always start by trying to understand the baseline script if available. This will give you an idea of one possible solution for the task and the baseline scores that you have to beat.
@@ -82,6 +83,17 @@ demonstration_template: |
   --- DEMONSTRATION ---
   {demonstration}
   --- END OF DEMONSTRATION ---
+decision_template: |-
+  DECISION POINT. Current best validation RMSE: {incumbent_rmse:,.0f} ({incumbent_source}). Your workspace holds {workspace_source}. To start from another saved version, make `restore <n>` your first command.
+  Propose two concrete, different next experiments. For each, forecast the validation RMSE that its first successful `validate` will report. Then choose the one you will do now.
+  Start your reply with exactly these five lines, then write your DISCUSSION and the first command for the chosen experiment as usual:
+  PROPOSAL A: <the change to make, in one sentence>
+  FORECAST A: <validation RMSE as a plain number>
+  PROPOSAL B: <the change to make, in one sentence>
+  FORECAST B: <validation RMSE as a plain number>
+  CHOICE: <A or B>
+decision_error_template: |-
+  Your reply did not include a valid decision: {reason} Nothing was run. Start your next reply with the five lines PROPOSAL A, FORECAST A, PROPOSAL B, FORECAST B and CHOICE, then your DISCUSSION and command.
 output_parser: InklingToolCallParser
 history_processor: Last5Observations
 tools:
@@ -109,4 +121,5 @@ tools:
   - tools/search.sh
   - tools/submit_heldout.sh
   - tools/validate_heldout.sh
+  - tools/restore_heldout.sh
   parser: ParseCommandDetailed

@@ -531,6 +531,9 @@ def build_run(run_dir: Path, cfg: dict[str, Any], task_files: dict[str, Any]) ->
     failed_validations = [e["i"] for e in events if e.get("validate_failed")]
 
     model, _, run_index = parse_run_name(run_dir.name)
+    args_path = run_dir / "args.yaml"
+    if args_path.exists():
+        model = yaml.safe_load(args_path.read_text())["agent"]["model"]["model_name"].split(":")[-1].split("/")[-1]
     task = task_files["id"]
     better = min if cfg["metrics"]["direction"] == "lower" else max
     val_values = [m["value"] for m in measurements if m["kind"] == "evaluate"]

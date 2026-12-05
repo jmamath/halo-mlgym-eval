@@ -24,6 +24,7 @@ from simple_parsing.helpers.flatten import FlattenedAccess
 from simple_parsing.helpers.serialization.serializable import FrozenSerializable
 from tenacity import RetryError
 
+from mlgym.agent.forecasts import ForecastLog, stats_delta
 from mlgym.agent.history_processors import HistoryProcessor
 from mlgym.agent.parsing import ParseFunction
 from mlgym.backend.debugging import ReplayModel
@@ -63,6 +64,10 @@ class AgentConfig(FlattenedAccess, FrozenSerializable):
     put_demos_in_history: bool = False
     # defaults to format_error_template in ParseFunction
     format_error_template: str | None = None
+    # Held-out tasks: appended to the prompt at decision points (step 0 and after each successful validation)
+    decision_template: str | None = None
+    # shown instead of the format error when a decision reply has no valid proposals, forecasts and choice
+    decision_error_template: str = "Your reply did not include a valid decision: {reason} Nothing was run."
     # Commands configuration with blocklist, env variables and util functions
     # FIXME: Migrate to pydantic under issue #19
     tools: ToolsConfig = field(default_factory=ToolsConfig)  # noqa: RUF009
@@ -174,6 +179,9 @@ class BaseAgent:
         self._history: History = []
         self._trajectory: Trajectory = []
         self._info: AgentInfo
+        self.forecasts: ForecastLog | None = None
+        self._format_error_observation: str | None = None
+        self._last_prompt: list[dict[str, str]] = []
         # FIXME: Trace is not a custom logging level, and is thus not recognized by mypy.
         self._default_logging_level = logging.INFO if args.log_verbose_to_console else logging.TRACE  # type: ignore
 
@@ -355,12 +363,50 @@ class BaseAgent:
             "per_instance_cost_limit": self.model.args.per_instance_cost_limit,
             "model_stats": self.model.stats.to_dict(),
         }
-        state = {"history": self._history, "next_observation": observation, "budget": budget}
+        state: dict[str, Any] = {"history": self._history, "next_observation": observation, "budget": budget}
+        if self.forecasts is not None:
+            state["forecasts"] = self.forecasts.state()
         try:
             version_dir.mkdir(parents=True, exist_ok=True)
             (version_dir / "state.json").write_text(json.dumps(state, indent=2))
         except Exception:
             self.logger.warning(f"Failed to write the state of version {version}", exc_info=True)
+
+    def _setup_forecasts(self, env: MLGymEnv, traj_dir: Path | None, observation: str | None) -> None:
+        """Start the decision log when the agent config asks for forecasts at decision points."""
+        assert self.config is not None
+        assert env.task is not None
+        self.forecasts = None
+        if self.config.decision_template is None or not env.task.args.baseline_scores:
+            return
+        forecast_dir = traj_dir / "forecasts" if traj_dir is not None else None
+        self.forecasts = ForecastLog(
+            forecast_dir,
+            self.config.decision_template,
+            self.config.decision_error_template,
+            env.task.args.baseline_scores[0]["rmse"],
+        )
+        if forecast_dir is not None:
+            self._save_start_state(forecast_dir / "start", observation)
+
+    def _save_start_state(self, directory: Path, observation: str | None) -> None:
+        """Save the starter workspace and the agent state before the first model call (step 0)."""
+        assert self._env is not None
+        budget = {
+            "steps_used": self._env.current_step,
+            "max_steps": self._env.max_steps,
+            "per_instance_cost_limit": self.model.args.per_instance_cost_limit,
+            "model_stats": self.model.stats.to_dict(),
+        }
+        state: dict[str, Any] = {"history": self._history, "next_observation": observation, "budget": budget}
+        if self.forecasts is not None:
+            state["forecasts"] = self.forecasts.state()
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            self._env.archive_workspace(directory / "workspace.tar.gz")
+            (directory / "state.json").write_text(json.dumps(state, indent=2))
+        except Exception:
+            self.logger.warning("Failed to save the starting state", exc_info=True)
 
     def save_results(self) -> None:
         """
@@ -471,6 +517,9 @@ class BaseAgent:
                 ),
             )
 
+        if self.forecasts is not None and (suffix := self.forecasts.prompt_suffix()) is not None:
+            messages.append(suffix)
+
         message = "\n".join(messages)
 
         self.logger.log(self._default_logging_level, f"🤖 MODEL INPUT ({self.name})\n{message}")
@@ -478,7 +527,9 @@ class BaseAgent:
         self._append_history({"role": "user", "content": message, "agent": self.name})
 
         # model query hooks here
-        return self.model.query(self.local_history)
+        local_history = self.local_history
+        self._last_prompt = self.model.history_to_messages(local_history)  # type: ignore[assignment]
+        return self.model.query(local_history)
 
     def retry_after_format_fail(self, output: str) -> str:
         """
@@ -577,6 +628,12 @@ class BaseAgent:
                 blocklist_fails += 1
                 output = self.retry_after_blocklist_fail(output, action)
             else:
+                if self.forecasts is not None and self.forecasts.pending:
+                    error = self.forecasts.read_decision(thought, self._last_prompt)
+                    if error is not None:
+                        self.logger.warning(f"NO VALID DECISION ({self.name})\n{error}")
+                        self._format_error_observation = error
+                        return thought, FORMAT_ERROR_ACTION, output
                 return thought, action, output
         self.logger.warning(f"Malformat limit reached: \n{output}")
         return "Exit due to format error", "exit_format", output
@@ -744,6 +801,8 @@ class BaseAgent:
 
         # NOTE: changed the state to be an empty string instead of None
         state = self._env.communicate(self.tools.state_command.name) if self.tools.state_command else ""
+        stats_before = self.model.stats.to_dict()
+        self._format_error_observation = None
         thought, action, output = self.forward(observation, self._env.get_available_actions(), state)
 
         # TODO: actions generated hooks here
@@ -757,18 +816,39 @@ class BaseAgent:
         assert self._env is not None
         assert self.config is not None
         versions_before = len(self._env.versions)
-        if action == FORMAT_ERROR_ACTION:
+        if action == FORMAT_ERROR_ACTION and self._env.current_step < self._env.max_steps:
             # A malformed reply costs a step: nothing runs, and the model sees the format error next.
+            # Past the step cap it goes to env.step, which ends the run without running anything.
             self._env.current_step += 1
-            observation, done = self.config.format_error_template, False
+            observation, done = self._format_error_observation or self.config.format_error_template, False
         else:
+            if self.forecasts is not None and self.forecasts.parsed is not None:
+                self._env.snapshot_for_diff()
             observation, _, done, _info = self._env.step(run_action)
             self.info.update(_info)
-        if len(self._env.versions) > versions_before:
-            self._save_version_state(observation)
-
+        new_version = self._env.versions[-1] if len(self._env.versions) > versions_before else None
         if run_action.strip() == self.tools.submit_command:
             done = True
+        if self.forecasts is not None:
+            decision_active = self.forecasts.open is not None or self.forecasts.parsed is not None
+            self.forecasts.record_step(
+                step=self._env.current_step,
+                action=action,
+                response=output,
+                observation=observation,
+                spend=stats_delta(stats_before, self.model.stats.to_dict()),
+                format_error=action == FORMAT_ERROR_ACTION,
+                ran=action != FORMAT_ERROR_ACTION
+                and not action.startswith("exit")
+                and self._env.current_step <= self._env.max_steps,
+                new_version=new_version,
+                done=done,
+                exit_status=self.info.get("exit_status"),
+                diff=self._env.diff_since_snapshot() if decision_active and (new_version or done) else None,
+            )
+        if new_version is not None:
+            self._save_version_state(observation)
+
         execution_time = time.perf_counter() - execution_t0
 
         trajectory_step = TrajectoryStep(
@@ -833,6 +913,9 @@ class BaseAgent:
 
         self.logger.info(f"Trajectory will be saved to {self.traj_path}")
 
+        start_stats = self.model.stats.to_dict()
+        self._setup_forecasts(env, traj_dir, observation)
+
         # Run action/observation loop
         # TODO: run start hooks here
         done = False
@@ -842,11 +925,15 @@ class BaseAgent:
             except Exception as e:
                 self.logger.warning(f"Error in run step: {e}\nExiting environment...")
                 done = True
+                if self.forecasts is not None:
+                    self.forecasts.finish(f"run error: {e}")
 
             self.save_trajectory()
             if done:
                 done = True
                 self.save_results()
+        if self.forecasts is not None:
+            self.forecasts.write({"spend_check": self.forecasts.reconcile(self.model.stats.to_dict(), start_stats)})
         # TODO: run done hooks here
 
         if self.traj_path is not None:

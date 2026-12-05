@@ -70,8 +70,8 @@ class ScriptArguments(FlattenedAccess, FrozenSerializable):
     print_config: bool = False
     # skip tasks with existing trajectories
     skip_existing: bool = False
-    # Suffix for the run name (used for example in trajectory directory naming)
-    suffix: str = ""
+    # Short label for what the run tests, added to the end of the trajectory folder name (e.g. forecast)
+    run_label: str = ""
     # Raise unhandled exceptions during the run (useful for debugging)
     raise_exceptions: bool = False
     # number of GPUs per agent, if 0, CPU will be used
@@ -81,26 +81,11 @@ class ScriptArguments(FlattenedAccess, FrozenSerializable):
     # List of GPU Ids to use, if empty, all available GPUs will be used
     gpus: list[int] = field(default_factory=list)  # noqa: RUF009
 
-    def run_name(self) -> str:
-        """Generate a unique name for this run based on the arguments."""
-        model_name = self.agent.model.model_name.replace(":", "-")
-        assert self.environment.task is not None
-        task_id = self.environment.task.id
-        assert self.agent.agent_config_path is not None
-        config_stem = Path(self.agent.agent_config_path).stem
-
-        temp = self.agent.model.temperature
-        top_p = self.agent.model.top_p
-
-        per_instance_cost_limit = self.agent.model.per_instance_cost_limit
-        # install_env = self.environment.install_environment
-        install_env = False
-
-        return (
-            f"{model_name}__{task_id}__{config_stem}__t-{temp:.2f}__p-{top_p:.2f}"
-            + f"__c-{per_instance_cost_limit:.2f}__install-{int(install_env)}"
-            + (f"__{self.suffix}" if self.suffix else "")
-        )
+    def run_name(self, started: datetime.datetime) -> str:
+        """Name of the trajectory folder: start time, model, step cap and label. Other settings are in args.yaml."""
+        model_name = self.agent.model.model_name.split(":")[-1].split("/")[-1]
+        name = f"{started:%Y-%m-%d_%H%M}__{model_name}__{self.environment.max_steps}steps"
+        return name + (f"__{self.run_label}" if self.run_label else "")
 
     def register_envs(self) -> None:
         # Assume we are not using benchmark for now. So we only need to register the env for the task specified in task_args.
@@ -129,9 +114,15 @@ class Main:
         # ! TODO: Add default hooks and hook initialization here.
 
     def run(self, agent: BaseAgent, env: MLGymEnv, devices: list[str], run_idx: int) -> None:
-        traj_dir = Path("trajectories") / Path(getuser()) / (self.args.run_name() + f"_run_{run_idx}")
-        traj_dir.mkdir(parents=True, exist_ok=True)
-        timestamp = datetime.datetime.now().strftime("%y%m%d%H%M%S")
+        started = datetime.datetime.now()
+        name = self.args.run_name(started) + (f"__run{run_idx}" if self.args.num_agents > 1 else "")
+        traj_dir = Path("trajectories") / getuser() / name
+        n = 2
+        while traj_dir.exists():
+            traj_dir = traj_dir.with_name(f"{name}-{n}")
+            n += 1
+        traj_dir.mkdir(parents=True)
+        timestamp = started.strftime("%y%m%d%H%M%S")
         log_path = traj_dir / f"run-{timestamp}.log"
         logger.info("Logging to %s", log_path)
         add_file_handler(log_path, ["mlgym-run", "MLGym", agent.name, "api_models", "env_utils", "MLGymEnv"])
