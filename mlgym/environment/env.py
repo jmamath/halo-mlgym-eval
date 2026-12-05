@@ -78,7 +78,6 @@ GLOBAL_WORKSPACE_DIR = Path(os.getenv("MLGYM_WORKSPACE_PATH", str(REPO_ROOT / "w
 
 EDIT_PATTERN = re.compile(r"^edit\s+(\d+):(\d+)(?:\n|$|\s)", re.MULTILINE)
 DIFF_SNAPSHOT = "/tmp/mlgym_decision_start"
-VERSION_STORE = "/tmp/mlgym_versions"
 TRAIN_COMMANDS = ["torchrun", "python", "python3", "accelerate", "deepspeed"]
 
 yaml.add_representer(str, multiline_representer)
@@ -368,7 +367,6 @@ class MLGymEnv(gym.Env):
 
         # change current directory to the task workspace
         self.communicate(f"cd {self.task_workspace}")
-        self.communicate(f"rm -rf {VERSION_STORE}")
 
         # this executes the baseline for the first time
         updated = self.task.update_baseline_scores()
@@ -502,9 +500,6 @@ class MLGymEnv(gym.Env):
             return self._evaluate_with_error_handling(info, "validate")
         if submission_check is not None:
             return self._evaluate_with_error_handling(info, "submit")
-        restore_match = re.search(r"<<RESTORE\|\|(.*?)\|\|RESTORE>>", observation, re.DOTALL)
-        if restore_match is not None:
-            return self.restore_version(restore_match.group(1).strip()), 0, False, info
 
         return observation, 0, False, info
 
@@ -952,13 +947,6 @@ class MLGymEnv(gym.Env):
         """
         assert isinstance(self.task, HeldoutCSVSubmissionTasks)
         number = len(self.versions) + 1
-        try:
-            self.communicate(
-                f"mkdir -p {VERSION_STORE} && "
-                f"tar -czf {VERSION_STORE}/v{number:03d}.tar.gz -C {self.task_workspace} --exclude=./data ."
-            )
-        except Exception:
-            self.logger.warning(f"Failed to keep version {number} for restore", exc_info=True)
         self.versions.append(
             {
                 "version": number,
@@ -979,32 +967,6 @@ class MLGymEnv(gym.Env):
         except Exception:
             self.logger.warning(f"Failed to write version {number} to {version_dir}", exc_info=True)
         return number
-
-    def restore_version(self, argument: str) -> str:
-        """Replace the workspace files, except `data/`, with those of a saved version."""
-        if not isinstance(self.task, HeldoutCSVSubmissionTasks):
-            return "`restore` is only available for held-out tasks."
-        if not self.versions:
-            return "No version is saved yet. `validate` saves one."
-        saved = f"Saved versions: 1 to {len(self.versions)}."
-        if not argument.isdigit() or not 1 <= int(argument) <= len(self.versions):
-            return f"Usage: restore <version number>. {saved}"
-        version = self.versions[int(argument) - 1]
-        ws = self.task_workspace
-        archive = f"{VERSION_STORE}/v{version['version']:03d}.tar.gz"
-        output = self.communicate(
-            f"cd {ws} && test -f {archive} && "
-            f"find {ws} -mindepth 1 -maxdepth 1 ! -name data -exec rm -rf {{}} + && tar -xzf {archive} -C {ws}"
-        )
-        if self.returncode != 0:
-            self.logger.warning(f"Failed to restore version {version['version']}: {output}")
-            return f"Could not restore version {version['version']}. Check the workspace with `ls`."
-        files = self.communicate(f"ls {ws}").split()
-        return (
-            f"Restored version {version['version']} (saved at step {version['step']}, "
-            f"validation RMSE {version['validation']['rmse']:,.2f}). "
-            f"The workspace files, except data/, are now those of that version: {' '.join(files)}"
-        )
 
     def archive_workspace(self, host_path: Path) -> None:
         """Copy a tarball of the workspace, without `data/`, to `host_path`."""

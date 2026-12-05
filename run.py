@@ -235,7 +235,7 @@ def get_args(args: list[str] | None = None) -> ScriptArguments:
             model=ModelArguments(
                 model_name="litellm:gpt-4o",
                 total_cost_limit=0.0,
-                per_instance_cost_limit=3.0,
+                per_instance_cost_limit=0.05,
                 temperature=0.0,
                 top_p=0.95,
             ),

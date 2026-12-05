@@ -163,13 +163,10 @@ class ToolHandler:
                 pat = re.compile(rf"^\s*({command.name})\s*(.*?)$", re.MULTILINE)
                 command_patterns[command.name] = pat
         if hasattr(self, "submit_command_end_name"):
-            submit_pat = re.compile(
+            command_patterns[self.submit_command] = re.compile(
                 rf"^\s*({self.submit_command})\s*(.*?)^({self.submit_command_end_name})\s*$",
                 re.DOTALL | re.MULTILINE,
             )
-        else:
-            submit_pat = re.compile(rf"^\s*({self.submit_command})(\s*)$", re.MULTILINE)  # group 2 is nothing
-        command_patterns[self.submit_command] = submit_pat
         return command_patterns
 
     def _get_first_match(self, action: str) -> re.Match | None:

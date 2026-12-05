@@ -1,9 +1,11 @@
 """
 Forecast logging at the decision points of a held-out run.
 
-At step 0 and after each successful validation, the model must start its reply with two proposals,
-a forecast of the validation RMSE each would reach, and its choice, followed by its usual discussion and
-the first command of the chosen proposal. A reply without a valid decision is a format error and costs a step.
+At step 0 and after each successful validation, the model replies with only two proposals, a forecast of
+the validation RMSE each would reach, and its choice. That reply is a step of its own and runs nothing; the
+next reply starts the assigned proposal: the model's own choice, or the one a decision rule picks (greedy: the
+lower forecast RMSE, ties going to the model's choice). A reply without a valid decision is a format error and
+costs a step.
 
 A decision stays open until its first successful validation (a scored outcome) or the end of the run
 (no score). Failed validations in between are retries of the same decision. The model spend of every
@@ -27,8 +29,8 @@ DECISION_LINE = re.compile(
 CHOICE_LINE = re.compile(r"^[\s*#>-]*CHOICE[\s*]*:[\s*(]*([AB])\b", re.MULTILINE | re.IGNORECASE)
 NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*([kK]\b)?")
 VALIDATE_COMMAND = re.compile(r"(?:^|[\s;&|(])validate(?:$|[\s;&|)])")
-RESTORED = re.compile(r"^Restored version (\d+) ")
 STAT_FIELDS = ("api_calls", "tokens_sent", "tokens_received", "total_cost")
+DECISION_RULES = ("agent", "greedy")
 MAX_DIFF_CHARS = 20_000
 
 
@@ -67,6 +69,14 @@ def head_and_tail(text: str, head: int = 500, tail: int = 1500) -> str:
     return text if len(text) <= head + tail else f"{text[:head]}\n[...]\n{text[-tail:]}"
 
 
+def assign_proposal(decision: dict[str, Any], rule: str) -> str:
+    """The proposal to carry out: the model's choice under `agent`, the lower forecast RMSE under `greedy`."""
+    if rule == "agent":
+        return decision["choice"]
+    a, b = (p["forecast_rmse"] for p in decision["proposals"])
+    return decision["choice"] if a == b else ("A" if a < b else "B")
+
+
 def stats_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
     return {key: after[key] - before[key] for key in STAT_FIELDS}
 
@@ -78,8 +88,14 @@ def sum_spend(steps: list[dict[str, Any]]) -> dict[str, Any]:
 class ForecastLog:
     """Decision records of one run, written to `<traj_dir>/forecasts/decisions.json` after every step."""
 
-    def __init__(self, directory: Path | None, template: str, error_template: str, baseline_rmse: float) -> None:
+    def __init__(
+        self, directory: Path | None, template: str, error_template: str, baseline_rmse: float, rule: str = "agent"
+    ) -> None:
+        if rule not in DECISION_RULES:
+            msg = f"Unknown decision rule {rule!r}; use one of {', '.join(DECISION_RULES)}."
+            raise ValueError(msg)
         self.directory = directory
+        self.rule = rule
         self.template = template
         self.error_template = error_template
         self.incumbent: dict[str, Any] = {"rmse": baseline_rmse, "source": "baseline train.py"}
@@ -106,11 +122,18 @@ class ForecastLog:
         except FormatError as e:
             self.parsed = None
             return self.error_template.format(reason=e.args[0])
+        assigned = assign_proposal(self.parsed, self.rule)
+        self.parsed.update(rule=self.rule, assigned=assigned, overridden=assigned != self.parsed["choice"])
         self.prompt = prompt
         return None
 
     def state(self) -> dict[str, Any]:
-        return {"incumbent": dict(self.incumbent), "pending": self.pending, "decisions": len(self.records)}
+        return {
+            "incumbent": dict(self.incumbent),
+            "pending": self.pending,
+            "decisions": len(self.records),
+            "rule": self.rule,
+        }
 
     def record_step(
         self,
@@ -122,6 +145,7 @@ class ForecastLog:
         spend: dict[str, Any],
         format_error: bool,
         ran: bool,
+        forecast: bool = False,
         new_version: dict[str, Any] | None,
         done: bool,
         exit_status: str | None,
@@ -129,8 +153,8 @@ class ForecastLog:
     ) -> None:
         """Charge one step to its decision and close the decision when its outcome is known."""
         entry: dict[str, Any] = {"step": step, "action": action, "spend": spend}
-        if self.pending and self.parsed is not None and not format_error:
-            entry["kind"] = "decision" if ran else "decision_not_run"
+        if forecast and self.pending and self.parsed is not None:
+            entry["kind"] = "forecast"
             self._open_decision(step, response, entry)
         elif self.open is None:
             entry["kind"] = "decision_format_error" if format_error else "not_run"
@@ -142,9 +166,6 @@ class ForecastLog:
                 self.open["commands"].append({"step": step, "action": action})
 
         if self.open is not None and ran:
-            restored = RESTORED.match(observation or "")
-            if restored:
-                self.open["restores"].append({"step": step, "version": int(restored.group(1))})
             if new_version is not None:
                 entry["kind"] = "validate_scored"
                 self._close_scored(new_version, diff)
@@ -165,9 +186,8 @@ class ForecastLog:
             "response": response,
             **self.parsed,
             "steps": [*self.waiting_steps, entry],
-            "commands": [{"step": step, "action": entry["action"]}] if entry["kind"] == "decision" else [],
+            "commands": [],
             "retries": [],
-            "restores": [],
         }
         self.waiting_steps = []
         self.parsed = None
@@ -187,14 +207,14 @@ class ForecastLog:
     def _close_scored(self, version: dict[str, Any], diff: str | None) -> None:
         assert self.open is not None
         rmse = version["validation"]["rmse"]
-        chosen = next(p for p in self.open["proposals"] if p["id"] == self.open["choice"])
+        assigned = next(p for p in self.open["proposals"] if p["id"] == self.open["assigned"])
         outcome = {
             "type": "scored",
             "version": version["version"],
             "step": version["step"],
             "rmse": rmse,
             "payoff": self.open["start"]["incumbent"]["rmse"] - rmse,
-            "chosen_forecast_error": chosen["forecast_rmse"] - rmse,
+            "assigned_forecast_error": assigned["forecast_rmse"] - rmse,
         }
         self._close(outcome, diff)
         if rmse < self.incumbent["rmse"]:

@@ -84,7 +84,7 @@ An H200 costs about $5 an hour, billed from the moment the job starts, including
 
 With your server running:
 ```bash
-HOSTED_VLLM_API_KEY=$(python -c "from huggingface_hub import get_token; print(get_token())") python run.py --container_type docker --image_name mlgym-heldout:slim --model litellm:hosted_vllm/inkling-2-mini --host_url https://<job_id>--8000.hf.jobs/v1 --max_steps 50 --per_instance_cost_limit 1.0 --gpus -1 --aliases_file ./dockerfiles/aliases.sh
+HOSTED_VLLM_API_KEY=$(python -c "from huggingface_hub import get_token; print(get_token())") python run.py --container_type docker --image_name mlgym-heldout:slim --model litellm:hosted_vllm/inkling-2-mini --host_url https://<job_id>--8000.hf.jobs/v1 --max_steps 100 --per_instance_cost_limit 0.05 --gpus -1 --aliases_file ./dockerfiles/aliases.sh
 ```
 Pass the token through `HOSTED_VLLM_API_KEY`, not `--api_key`, which is written to the run's `args.yaml`. Each run gets its own folder, named by start time, model, step cap and an optional `--run_label`, for example `trajectories/<user>/2026-12-05_1138__inkling-2-mini__50steps__forecast/`.
 

@@ -15,16 +15,17 @@ from __future__ import annotations
 
 import json
 import time
+from collections import deque
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from simple_parsing.helpers.fields import field
+from simple_parsing.helpers.fields import choice, field
 from simple_parsing.helpers.flatten import FlattenedAccess
 from simple_parsing.helpers.serialization.serializable import FrozenSerializable
 from tenacity import RetryError
 
-from mlgym.agent.forecasts import ForecastLog, stats_delta
+from mlgym.agent.forecasts import DECISION_RULES, ForecastLog, stats_delta
 from mlgym.agent.history_processors import HistoryProcessor
 from mlgym.agent.parsing import ParseFunction
 from mlgym.backend.debugging import ReplayModel
@@ -41,6 +42,12 @@ from mlgym.utils.config import convert_paths_to_abspath
 from mlgym.utils.log import get_logger, logging
 
 FORMAT_ERROR_ACTION = "format_error"
+# A reply at a decision point holds only the proposals, forecasts and choice; it costs a step and runs nothing.
+FORECAST_ACTION = "forecast"
+# Replies averaged for the "replies left" estimate; it matches the five observations the model sees.
+RECENT_REPLIES = 5
+# Shown in place of a malformed reply, so that the model does not copy it in later replies.
+BROKEN_REPLY_PLACEHOLDER = "[reply not shown: it could not be run]"
 
 if TYPE_CHECKING:
     from mlgym.backend.base import APIStats, ModelArguments
@@ -68,6 +75,16 @@ class AgentConfig(FlattenedAccess, FrozenSerializable):
     decision_template: str | None = None
     # shown instead of the format error when a decision reply has no valid proposals, forecasts and choice
     decision_error_template: str = "Your reply did not include a valid decision: {reason} Nothing was run."
+    # shown after a valid decision reply; the next reply carries out the chosen proposal
+    decision_recorded_template: str = (
+        "Decision recorded. You chose proposal {choice}: {proposal}\n"
+        "Nothing was run. Your next reply should contain the first command of this experiment."
+    )
+    # shown instead when the decision rule assigns the proposal the model did not choose
+    decision_override_template: str = (
+        "Decision recorded. You chose proposal {choice}, but for this experiment carry out proposal {assigned} "
+        "instead: {proposal}\nNothing was run. Your next reply should contain the first command of proposal {assigned}."
+    )
     # Commands configuration with blocklist, env variables and util functions
     # FIXME: Migrate to pydantic under issue #19
     tools: ToolsConfig = field(default_factory=ToolsConfig)  # noqa: RUF009
@@ -121,6 +138,10 @@ class AgentArguments(FlattenedAccess, FrozenSerializable):
     # FIXME: Migrate to pydantic under issue #19
     config: AgentConfig | None = field(default=None, cmd=False)  # noqa: RUF009
     log_verbose_to_console: bool = False
+    # ask for proposals, forecasts and a choice at decision points, when the agent config has a decision template
+    forecasts: bool = True
+    # who picks the proposal to carry out: the model's own choice, or the lower forecast RMSE (greedy)
+    decision_rule: str = choice(*DECISION_RULES, default="agent")
 
     def __post_init__(self) -> None:
         if self.config is None and self.agent_config_path is not None:
@@ -180,7 +201,8 @@ class BaseAgent:
         self._trajectory: Trajectory = []
         self._info: AgentInfo
         self.forecasts: ForecastLog | None = None
-        self._format_error_observation: str | None = None
+        self._no_run_observation: str | None = None
+        self._reply_costs: deque[float] = deque(maxlen=RECENT_REPLIES)
         self._last_prompt: list[dict[str, str]] = []
         # FIXME: Trace is not a custom logging level, and is thus not recognized by mypy.
         self._default_logging_level = logging.INFO if args.log_verbose_to_console else logging.TRACE  # type: ignore
@@ -377,7 +399,7 @@ class BaseAgent:
         assert self.config is not None
         assert env.task is not None
         self.forecasts = None
-        if self.config.decision_template is None or not env.task.args.baseline_scores:
+        if not self._args.forecasts or self.config.decision_template is None or not env.task.args.baseline_scores:
             return
         forecast_dir = traj_dir / "forecasts" if traj_dir is not None else None
         self.forecasts = ForecastLog(
@@ -385,6 +407,7 @@ class BaseAgent:
             self.config.decision_template,
             self.config.decision_error_template,
             env.task.args.baseline_scores[0]["rmse"],
+            self._args.decision_rule,
         )
         if forecast_dir is not None:
             self._save_start_state(forecast_dir / "start", observation)
@@ -446,7 +469,7 @@ class BaseAgent:
         self._append_history(
             {
                 "role": "assistant",
-                "content": output,
+                "content": output if action != FORMAT_ERROR_ACTION else BROKEN_REPLY_PLACEHOLDER,
                 "thought": thought,
                 "action": action,
                 "agent": self.name,
@@ -486,6 +509,10 @@ class BaseAgent:
         assert self._env is not None
         state_vars["current_step"] = self._env.current_step
         state_vars["remaining_steps"] = self._env.max_steps - self._env.current_step
+        budget = self.model.args.per_instance_cost_limit
+        state_vars["budget_spent"] = self.model.stats.task_cost
+        state_vars["budget_left"] = max(budget - self.model.stats.task_cost, 0.0) if budget > 0 else float("inf")
+        state_vars["replies_left"] = self._replies_left(state_vars["budget_left"])
 
         templates: list[str] = []
 
@@ -530,6 +557,17 @@ class BaseAgent:
         local_history = self.local_history
         self._last_prompt = self.model.history_to_messages(local_history)  # type: ignore[assignment]
         return self.model.query(local_history)
+
+    def _replies_left(self, budget_left: float) -> str:
+        """How many more replies the budget pays for at the average cost of the recent ones."""
+        if budget_left == float("inf"):
+            return "no budget limit"
+        if not self._reply_costs or sum(self._reply_costs) <= 0:
+            return "replies left not known yet"
+        replies = int(budget_left / (sum(self._reply_costs) / len(self._reply_costs)))
+        if replies == 0:
+            return "less than one more reply at your recent rate"
+        return f"about {replies} more {'reply' if replies == 1 else 'replies'} at your recent rate"
 
     def retry_after_format_fail(self, output: str) -> str:
         """
@@ -614,6 +652,9 @@ class BaseAgent:
             thought, action = ParseFunction.get("ThoughtActionParser")(output, self.tools.commands, strict=False)
             return thought, action, output
 
+        if self.forecasts is not None and self.forecasts.pending:
+            return self._read_forecast_reply(output)
+
         blocklist_fails = 0
 
         while blocklist_fails <= 2:
@@ -621,22 +662,40 @@ class BaseAgent:
                 thought, action = self.config.output_parser(output, self.tools.commands, strict=False)  # type: ignore
             except KeyboardInterrupt:
                 raise
-            except FormatError:
-                self.logger.warning(f"MALFORMED OUTPUT ({self.name})\n{output}")
+            except FormatError as e:
+                reason = e.args[0] if e.args else "unknown"
+                self.logger.warning(f"MALFORMED OUTPUT ({self.name}): {reason}\n{output}")
+                self._no_run_observation = (
+                    f"Your last reply was not run. What was wrong: {reason}\n\n{self.config.format_error_template}"
+                )
                 return "", FORMAT_ERROR_ACTION, output
             if self.tools.should_block_action(action):
                 blocklist_fails += 1
                 output = self.retry_after_blocklist_fail(output, action)
             else:
-                if self.forecasts is not None and self.forecasts.pending:
-                    error = self.forecasts.read_decision(thought, self._last_prompt)
-                    if error is not None:
-                        self.logger.warning(f"NO VALID DECISION ({self.name})\n{error}")
-                        self._format_error_observation = error
-                        return thought, FORMAT_ERROR_ACTION, output
                 return thought, action, output
         self.logger.warning(f"Malformat limit reached: \n{output}")
         return "Exit due to format error", "exit_format", output
+
+    def _read_forecast_reply(self, output: str) -> tuple[str, str, str]:
+        """Read a reply at a decision point: a valid decision is FORECAST_ACTION, anything else a format error."""
+        assert self.config is not None
+        assert self.forecasts is not None
+        error = self.forecasts.read_decision(output, self._last_prompt)
+        if error is not None:
+            self.logger.warning(f"NO VALID DECISION ({self.name})\n{error}")
+            self._no_run_observation = error
+            return output, FORMAT_ERROR_ACTION, output
+        parsed = self.forecasts.parsed
+        assert parsed is not None
+        assigned = next(p for p in parsed["proposals"] if p["id"] == parsed["assigned"])
+        template = (
+            self.config.decision_override_template if parsed["overridden"] else self.config.decision_recorded_template
+        )
+        self._no_run_observation = template.format(
+            choice=parsed["choice"], assigned=parsed["assigned"], proposal=assigned["text"]
+        )
+        return output, FORECAST_ACTION, output
 
     def forward_with_error_check(self, observation: str | None, state: str) -> tuple[str, str, str]:
         """
@@ -802,7 +861,7 @@ class BaseAgent:
         # NOTE: changed the state to be an empty string instead of None
         state = self._env.communicate(self.tools.state_command.name) if self.tools.state_command else ""
         stats_before = self.model.stats.to_dict()
-        self._format_error_observation = None
+        self._no_run_observation = None
         thought, action, output = self.forward(observation, self._env.get_available_actions(), state)
 
         # TODO: actions generated hooks here
@@ -816,18 +875,21 @@ class BaseAgent:
         assert self._env is not None
         assert self.config is not None
         versions_before = len(self._env.versions)
-        if action == FORMAT_ERROR_ACTION and self._env.current_step < self._env.max_steps:
-            # A malformed reply costs a step: nothing runs, and the model sees the format error next.
-            # Past the step cap it goes to env.step, which ends the run without running anything.
+        if action in (FORMAT_ERROR_ACTION, FORECAST_ACTION) and self._env.current_step < self._env.max_steps:
+            # A malformed reply or a decision reply costs a step and runs nothing; the model sees the reason or
+            # the recorded decision next. Past the step cap it goes to env.step, which ends the run.
             self._env.current_step += 1
-            observation, done = self._format_error_observation or self.config.format_error_template, False
-        else:
-            if self.forecasts is not None and self.forecasts.parsed is not None:
+            observation, done = self._no_run_observation or self.config.format_error_template, False
+            if action == FORECAST_ACTION:
                 self._env.snapshot_for_diff()
+        else:
             observation, _, done, _info = self._env.step(run_action)
             self.info.update(_info)
         new_version = self._env.versions[-1] if len(self._env.versions) > versions_before else None
-        if run_action.strip() == self.tools.submit_command:
+        self._reply_costs.append(self.model.stats.total_cost - stats_before["total_cost"])
+        if run_action.strip() == self.tools.submit_command and any(
+            command.name == self.tools.submit_command for command in self.tools.commands
+        ):
             done = True
         if self.forecasts is not None:
             decision_active = self.forecasts.open is not None or self.forecasts.parsed is not None
@@ -838,7 +900,8 @@ class BaseAgent:
                 observation=observation,
                 spend=stats_delta(stats_before, self.model.stats.to_dict()),
                 format_error=action == FORMAT_ERROR_ACTION,
-                ran=action != FORMAT_ERROR_ACTION
+                forecast=action == FORECAST_ACTION,
+                ran=action not in (FORMAT_ERROR_ACTION, FORECAST_ACTION)
                 and not action.startswith("exit")
                 and self._env.current_step <= self._env.max_steps,
                 new_version=new_version,
@@ -907,6 +970,7 @@ class BaseAgent:
         # Save/reset some attributes
         # FIXME: Environment dependency
         self.trajectory = Trajectory()
+        self._reply_costs.clear()
         self._env = env
         self.info = AgentInfo()
         self.traj_dir = traj_dir

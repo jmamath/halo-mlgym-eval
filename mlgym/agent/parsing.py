@@ -245,7 +245,12 @@ class MLGymThoughtActionParser(ParseFunction):
             start, end = last_valid_block
             thought = model_response[: start.start()] + model_response[end.end() :]
             return thought, model_response[start.end() : end.start()]
-        msg = "No action found in model response."
+        if "```" not in model_response:
+            msg = "There is no code block. Put the command in a code block that starts and ends with ``` on their own lines."
+        elif stack:
+            msg = "The code block starts with ``` but is never closed. End it with ``` on its own line."
+        else:
+            msg = "No action found in model response."
         raise FormatError(msg)
 
 
