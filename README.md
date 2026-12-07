@@ -84,7 +84,7 @@ An H200 costs about $5 an hour, billed from the moment the job starts, including
 
 With your server running:
 ```bash
-HOSTED_VLLM_API_KEY=$(python -c "from huggingface_hub import get_token; print(get_token())") python run.py --container_type docker --image_name mlgym-heldout:slim --model litellm:hosted_vllm/inkling-2-mini --host_url https://<job_id>--8000.hf.jobs/v1 --max_steps 100 --per_instance_cost_limit 0.05 --gpus -1 --aliases_file ./dockerfiles/aliases.sh
+HOSTED_VLLM_API_KEY=$(python -c "from huggingface_hub import get_token; print(get_token())") python run.py --container_type docker --image_name mlgym-heldout:slim --model litellm:hosted_vllm/inkling-2-mini --host_url https://<job_id>--8000.hf.jobs/v1 --max_steps 100 --per_instance_cost_limit 0.06 --gpus -1 --aliases_file ./dockerfiles/aliases.sh
 ```
 Pass the token through `HOSTED_VLLM_API_KEY`, not `--api_key`, which is written to the run's `args.yaml`. Each run gets its own folder, named by start time, model, step cap and an optional `--run_label`, for example `trajectories/<user>/2026-12-05_1138__inkling-2-mini__50steps__forecast/`.
 
@@ -92,7 +92,9 @@ Pass the token through `HOSTED_VLLM_API_KEY`, not `--api_key`, which is written 
 
 Each run is in `trajectories/<user>/<run>/`:
 - `housePriceHeldout.traj`: the full history of the run;
-- `versions/vNNN/`: each saved version, with `workspace.tar.gz` (code and predictions), `meta.json` (validation score and step) and `state.json` (what the model had seen and the budget used);
+- `versions/vNNN/`: each saved version, with `workspace.tar.gz` (code and predictions) and `meta.json` (validation score and step);
+- `forecasts/decisions.json`: each decision, with its forecast and choice prompts and replies;
+- `forecasts/choices/dNNN.json`: the state right before each choice prompt was sent (the exact messages, the history, the budget used, and which workspace tarball holds the files);
 - `versions/submission.json`: the selected version and its test score.
 
 To check that a version reproduces, restore it in a fresh container and re-score it:

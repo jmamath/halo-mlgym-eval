@@ -452,7 +452,7 @@ function renderDetail() {
       <span class="nav"><button id="prev" ${sel === 0 ? "disabled" : ""}>← Prev</button> <button id="next" ${sel === E.length - 1 ? "disabled" : ""}>Next →</button></span></div>
     <div class="muted small">Command execution ${e.exec_time != null ? e.exec_time.toFixed(2) + " s" : "not recorded"} (excludes model generation time) · open file before the step: <code>${esc(e.open_file)}</code></div>
     ${e.notes.length ? `<div class="reading"><div class="lab">Viewer's reading of the record</div><ul>${e.notes.map(n => `<li>${md(n)}</li>`).join("")}</ul></div>` : ""}
-    ${e.decision_prompt ? `<details><summary><h3 style="display:inline">Decision prompt</h3></summary>${longPre(e.decision_prompt, "dec" + e.i)}</details>` : ""}
+    ${e.decision_prompt ? `<details><summary><h3 style="display:inline">${esc(e.decision_prompt_label || "Decision prompt")}</h3></summary>${longPre(e.decision_prompt, "dec" + e.i)}</details>` : ""}
     ${responseSection(e)}
     <h3>Observation</h3>${e.observation ? longPre(e.observation, "obs" + e.i) : '<div class="muted">(empty)</div>'}
     ${artifactSection(e)}`;

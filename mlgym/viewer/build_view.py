@@ -291,11 +291,21 @@ def build_run(run_dir: Path, cfg: dict[str, Any], task_files: dict[str, Any]) ->
     steps = traj["trajectory"]
     primary = cfg["metrics"]["primary"]
     decisions_path = run_dir / "forecasts" / "decisions.json"
-    decision_prompts: dict[int, str] = {}
+    decision_prompts: dict[int, tuple[str, str]] = {}
     if decisions_path.exists():
         for record in load_json(decisions_path).get("records", []):
-            text = record["prompt"][-1]["content"]
-            decision_prompts[record["step"] - 1] = text[text.find("DECISION POINT") :] if "DECISION POINT" in text else text
+            if record.get("decision") is None:
+                continue
+            if "forecast_prompt" in record:
+                prompts = [
+                    ("Decision prompt", record["forecast_step"], record["forecast_prompt"], "DECISION POINT"),
+                    ("Choice prompt", record["step"], record["choice_prompt"], "CHOICE POINT"),
+                ]
+            else:
+                prompts = [("Decision prompt", record["step"], record["prompt"], "DECISION POINT")]
+            for label, step, messages, marker in prompts:
+                text = messages[-1]["content"]
+                decision_prompts[step - 1] = (label, text[text.find(marker) :] if marker in text else text)
     held_out = cfg["scored_object"] == "saved_version"
 
     files = Files()
@@ -325,7 +335,7 @@ def build_run(run_dir: Path, cfg: dict[str, Any], task_files: dict[str, Any]) ->
             "new_version": None,
         }
         if i in decision_prompts:
-            ev["decision_prompt"] = decision_prompts[i]
+            ev["decision_prompt_label"], ev["decision_prompt"] = decision_prompts[i]
         parts = split_response(s.get("response"), action)
         if parts:
             ev["before"], ev["after"] = parts

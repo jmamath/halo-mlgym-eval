@@ -1,11 +1,12 @@
 """
 Forecast logging at the decision points of a held-out run.
 
-At step 0 and after each successful validation, the model replies with only two proposals, a forecast of
-the validation RMSE each would reach, and its choice. That reply is a step of its own and runs nothing; the
-next reply starts the assigned proposal: the model's own choice, or the one a decision rule picks (greedy: the
-lower forecast RMSE, ties going to the model's choice). A reply without a valid decision is a format error and
-costs a step.
+At step 0 and after each successful validation, the model first replies with only two proposals and a
+forecast of the validation RMSE each would reach, then, asked again, with only its choice. Each reply is a step
+of its own and runs nothing; the reply after the choice starts the chosen proposal. A reply without valid
+proposals and forecasts, or without a valid choice, is a format error and costs a step.
+
+The agent state is saved right before each choice prompt is sent, so a run can later branch at the choice.
 
 A decision stays open until its first successful validation (a scored outcome) or the end of the run
 (no score). Failed validations in between are retries of the same decision. The model spend of every
@@ -30,12 +31,11 @@ CHOICE_LINE = re.compile(r"^[\s*#>-]*CHOICE[\s*]*:[\s*(]*([AB])\b", re.MULTILINE
 NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*([kK]\b)?")
 VALIDATE_COMMAND = re.compile(r"(?:^|[\s;&|(])validate(?:$|[\s;&|)])")
 STAT_FIELDS = ("api_calls", "tokens_sent", "tokens_received", "total_cost")
-DECISION_RULES = ("agent", "greedy")
 MAX_DIFF_CHARS = 20_000
 
 
-def parse_decision(text: str) -> dict[str, Any]:
-    """Read the PROPOSAL, FORECAST and CHOICE lines of a decision reply; raise FormatError if they are incomplete."""
+def parse_forecasts(text: str) -> list[dict[str, Any]]:
+    """Read the PROPOSAL and FORECAST lines of a forecast reply; raise FormatError if they are incomplete."""
     fields: dict[tuple[str, str], str] = {}
     for kind, proposal, value in DECISION_LINE.findall(text):
         key = (kind.upper(), proposal.upper())
@@ -46,6 +46,9 @@ def parse_decision(text: str) -> dict[str, Any]:
     missing = [f"{kind} {p}" for kind in ("PROPOSAL", "FORECAST") for p in "AB" if (kind, p) not in fields]
     if missing:
         msg = f"Missing line(s): {', '.join(missing)}."
+        raise FormatError(msg)
+    if CHOICE_LINE.search(text):
+        msg = "Do not choose yet: leave out the CHOICE line."
         raise FormatError(msg)
     proposals = []
     for p in "AB":
@@ -58,23 +61,20 @@ def parse_decision(text: str) -> dict[str, Any]:
             msg = f"FORECAST {p} must be a positive RMSE."
             raise FormatError(msg)
         proposals.append({"id": p, "text": fields[("PROPOSAL", p)], "forecast_rmse": forecast})
+    return proposals
+
+
+def parse_choice(text: str) -> str:
+    """Read the CHOICE line of a choice reply; raise FormatError unless there is exactly one."""
     choices = CHOICE_LINE.findall(text)
     if len(choices) != 1:
         msg = "Give exactly one CHOICE line, with A or B."
         raise FormatError(msg)
-    return {"proposals": proposals, "choice": choices[0].upper()}
+    return choices[0].upper()
 
 
 def head_and_tail(text: str, head: int = 500, tail: int = 1500) -> str:
     return text if len(text) <= head + tail else f"{text[:head]}\n[...]\n{text[-tail:]}"
-
-
-def assign_proposal(decision: dict[str, Any], rule: str) -> str:
-    """The proposal to carry out: the model's choice under `agent`, the lower forecast RMSE under `greedy`."""
-    if rule == "agent":
-        return decision["choice"]
-    a, b = (p["forecast_rmse"] for p in decision["proposals"])
-    return decision["choice"] if a == b else ("A" if a < b else "B")
 
 
 def stats_delta(before: dict[str, Any], after: dict[str, Any]) -> dict[str, Any]:
@@ -89,49 +89,70 @@ class ForecastLog:
     """Decision records of one run, written to `<traj_dir>/forecasts/decisions.json` after every step."""
 
     def __init__(
-        self, directory: Path | None, template: str, error_template: str, baseline_rmse: float, rule: str = "agent"
+        self,
+        directory: Path | None,
+        template: str,
+        error_template: str,
+        choice_template: str,
+        choice_error_template: str,
+        baseline_rmse: float,
     ) -> None:
-        if rule not in DECISION_RULES:
-            msg = f"Unknown decision rule {rule!r}; use one of {', '.join(DECISION_RULES)}."
-            raise ValueError(msg)
         self.directory = directory
-        self.rule = rule
         self.template = template
         self.error_template = error_template
+        self.choice_template = choice_template
+        self.choice_error_template = choice_error_template
         self.incumbent: dict[str, Any] = {"rmse": baseline_rmse, "source": "baseline train.py"}
-        self.pending = True
+        # "forecast" while waiting for proposals and forecasts, "choice" while waiting for the choice, None otherwise
+        self.phase: str | None = "forecast"
         self.records: list[dict[str, Any]] = []
         self.open: dict[str, Any] | None = None
         self.waiting_steps: list[dict[str, Any]] = []
-        self.parsed: dict[str, Any] | None = None
+        self.parsed: Any = None
         self.prompt: list[dict[str, str]] | None = None
+        self.forecast: dict[str, Any] | None = None
         self.start_version: int | None = None
         self.tried: dict[str, int] = {"the starter train.py": round(baseline_rmse)}
 
-    def prompt_suffix(self) -> str | None:
-        if not self.pending:
-            return None
-        return self.template.format(tried=json.dumps(self.tried, indent=2))
+    @property
+    def pending(self) -> bool:
+        return self.phase is not None
 
-    def read_decision(self, thought: str, prompt: list[dict[str, str]]) -> str | None:
+    @property
+    def next_decision(self) -> int:
+        return len(self.records) + 1
+
+    def prompt_suffix(self) -> str | None:
+        if self.phase == "forecast":
+            return self.template.format(tried=json.dumps(self.tried, indent=2))
+        if self.phase == "choice":
+            return self.choice_template
+        return None
+
+    def read_reply(self, text: str, prompt: list[dict[str, str]]) -> str | None:
         """Parse a reply at a decision point. Return the format error to show the model, or None."""
+        self.parsed = None
         try:
-            self.parsed = parse_decision(thought)
+            self.parsed = parse_forecasts(text) if self.phase == "forecast" else parse_choice(text)
         except FormatError as e:
-            self.parsed = None
-            return self.error_template.format(reason=e.args[0])
-        assigned = assign_proposal(self.parsed, self.rule)
-        self.parsed.update(rule=self.rule, assigned=assigned, overridden=assigned != self.parsed["choice"])
+            template = self.error_template if self.phase == "forecast" else self.choice_error_template
+            return template.format(reason=e.args[0])
         self.prompt = prompt
         return None
+
+    def chosen(self) -> dict[str, Any]:
+        """The proposal picked by the last valid choice reply."""
+        assert self.forecast is not None
+        return next(p for p in self.forecast["proposals"] if p["id"] == self.parsed)
 
     def state(self) -> dict[str, Any]:
         return {
             "incumbent": dict(self.incumbent),
             "tried": dict(self.tried),
-            "pending": self.pending,
+            "phase": self.phase,
+            "start_version": self.start_version,
             "decisions": len(self.records),
-            "rule": self.rule,
+            "forecast": None if self.forecast is None else {k: v for k, v in self.forecast.items() if k != "prompt"},
         }
 
     def record_step(
@@ -144,7 +165,7 @@ class ForecastLog:
         spend: dict[str, Any],
         format_error: bool,
         ran: bool,
-        forecast: bool = False,
+        reply: str | None = None,
         new_version: dict[str, Any] | None,
         done: bool,
         exit_status: str | None,
@@ -152,8 +173,14 @@ class ForecastLog:
     ) -> None:
         """Charge one step to its decision and close the decision when its outcome is known."""
         entry: dict[str, Any] = {"step": step, "action": action, "spend": spend}
-        if forecast and self.pending and self.parsed is not None:
+        if reply == "forecast" and self.phase == "forecast" and self.parsed is not None:
             entry["kind"] = "forecast"
+            self.forecast = {"step": step, "prompt": self.prompt, "response": response, "proposals": self.parsed}
+            self.waiting_steps.append(entry)
+            self.parsed = None
+            self.phase = "choice"
+        elif reply == "choice" and self.phase == "choice" and self.parsed is not None:
+            entry["kind"] = "choice"
             self._open_decision(step, response, entry)
         elif self.open is None:
             entry["kind"] = "decision_format_error" if format_error else "not_run"
@@ -176,21 +203,27 @@ class ForecastLog:
         self.write()
 
     def _open_decision(self, step: int, response: str, entry: dict[str, Any]) -> None:
-        assert self.parsed is not None
+        assert self.forecast is not None
         self.open = {
-            "decision": len(self.records) + 1,
+            "decision": self.next_decision,
             "step": step,
             "start": {"version": self.start_version, "incumbent": dict(self.incumbent)},
-            "prompt": self.prompt,
-            "response": response,
-            **self.parsed,
+            "forecast_step": self.forecast["step"],
+            "forecast_prompt": self.forecast["prompt"],
+            "forecast_response": self.forecast["response"],
+            "proposals": self.forecast["proposals"],
+            "choice_prompt": self.prompt,
+            "choice_response": response,
+            "choice": self.parsed,
+            "choice_state": f"forecasts/choices/d{self.next_decision:03d}.json",
             "steps": [*self.waiting_steps, entry],
             "commands": [],
             "retries": [],
         }
         self.waiting_steps = []
         self.parsed = None
-        self.pending = False
+        self.forecast = None
+        self.phase = None
 
     def _close(self, outcome: dict[str, Any], diff: str | None) -> None:
         assert self.open is not None
@@ -206,21 +239,21 @@ class ForecastLog:
     def _close_scored(self, version: dict[str, Any], diff: str | None) -> None:
         assert self.open is not None
         rmse = version["validation"]["rmse"]
-        assigned = next(p for p in self.open["proposals"] if p["id"] == self.open["assigned"])
+        chosen = next(p for p in self.open["proposals"] if p["id"] == self.open["choice"])
         outcome = {
             "type": "scored",
             "version": version["version"],
             "step": version["step"],
             "rmse": rmse,
             "payoff": self.open["start"]["incumbent"]["rmse"] - rmse,
-            "assigned_forecast_error": assigned["forecast_rmse"] - rmse,
+            "forecast_error": chosen["forecast_rmse"] - rmse,
         }
         self._close(outcome, diff)
-        self.tried[assigned["text"]] = round(rmse)
+        self.tried[chosen["text"]] = round(rmse)
         if rmse < self.incumbent["rmse"]:
             self.incumbent = {"rmse": rmse, "source": f"version {version['version']}"}
         self.start_version = version["version"]
-        self.pending = True
+        self.phase = "forecast"
 
     def finish(self, reason: str, diff: str | None = None) -> None:
         """End of run: an open decision gets a no-score outcome; steps waiting for a decision are kept apart."""
@@ -236,7 +269,7 @@ class ForecastLog:
                 }
             )
             self.waiting_steps = []
-        self.pending = False
+        self.phase = None
 
     def reconcile(self, run_stats: dict[str, Any], start_stats: dict[str, Any]) -> dict[str, Any]:
         steps = [step for record in self.records for step in record["steps"]]

@@ -20,12 +20,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from simple_parsing.helpers.fields import choice, field
+from simple_parsing.helpers.fields import field
 from simple_parsing.helpers.flatten import FlattenedAccess
 from simple_parsing.helpers.serialization.serializable import FrozenSerializable
 from tenacity import RetryError
 
-from mlgym.agent.forecasts import DECISION_RULES, ForecastLog, stats_delta
+from mlgym.agent.forecasts import ForecastLog, stats_delta
 from mlgym.agent.history_processors import HistoryProcessor
 from mlgym.agent.parsing import ParseFunction
 from mlgym.backend.debugging import ReplayModel
@@ -42,8 +42,10 @@ from mlgym.utils.config import convert_paths_to_abspath
 from mlgym.utils.log import get_logger, logging
 
 FORMAT_ERROR_ACTION = "format_error"
-# A reply at a decision point holds only the proposals, forecasts and choice; it costs a step and runs nothing.
+# The two replies at a decision point, proposals with forecasts and then the choice; each costs a step and runs nothing.
 FORECAST_ACTION = "forecast"
+CHOICE_ACTION = "choice"
+NO_RUN_ACTIONS = (FORMAT_ERROR_ACTION, FORECAST_ACTION, CHOICE_ACTION)
 # Replies averaged for the "replies left" estimate; it matches the five observations the model sees.
 RECENT_REPLIES = 5
 # Shown in place of a malformed reply, so that the model does not copy it in later replies.
@@ -73,17 +75,18 @@ class AgentConfig(FlattenedAccess, FrozenSerializable):
     format_error_template: str | None = None
     # Held-out tasks: appended to the prompt at decision points (step 0 and after each successful validation)
     decision_template: str | None = None
-    # shown instead of the format error when a decision reply has no valid proposals, forecasts and choice
-    decision_error_template: str = "Your reply did not include a valid decision: {reason} Nothing was run."
-    # shown after a valid decision reply; the next reply carries out the chosen proposal
+    # shown instead of the format error when a forecast reply has no valid proposals and forecasts
+    decision_error_template: str = "Your reply did not include valid proposals and forecasts: {reason} Nothing was run."
+    # shown after a valid forecast reply, before the choice prompt
+    forecasts_recorded_template: str = "Proposals and forecasts recorded. Nothing was run."
+    # appended to the prompt after a valid forecast reply: asks for the choice only
+    choice_template: str = "Choose the proposal you will carry out. Reply with only this line:\nCHOICE: <A or B>"
+    # shown instead of the format error when a choice reply has no valid choice
+    choice_error_template: str = "Your reply did not include a valid choice: {reason} Nothing was run."
+    # shown after a valid choice reply; the next reply carries out the chosen proposal
     decision_recorded_template: str = (
         "Decision recorded. You chose proposal {choice}: {proposal}\n"
         "Nothing was run. Your next reply should contain the first command of this experiment."
-    )
-    # shown instead when the decision rule assigns the proposal the model did not choose
-    decision_override_template: str = (
-        "Decision recorded. You chose proposal {choice}, but for this experiment carry out proposal {assigned} "
-        "instead: {proposal}\nNothing was run. Your next reply should contain the first command of proposal {assigned}."
     )
     # Commands configuration with blocklist, env variables and util functions
     # FIXME: Migrate to pydantic under issue #19
@@ -140,8 +143,6 @@ class AgentArguments(FlattenedAccess, FrozenSerializable):
     log_verbose_to_console: bool = False
     # ask for proposals, forecasts and a choice at decision points, when the agent config has a decision template
     forecasts: bool = True
-    # who picks the proposal to carry out: the model's own choice, or the lower forecast RMSE (greedy)
-    decision_rule: str = choice(*DECISION_RULES, default="agent")
 
     def __post_init__(self) -> None:
         if self.config is None and self.agent_config_path is not None:
@@ -369,32 +370,7 @@ class BaseAgent:
         assert self.traj_path is not None
         self.traj_path.write_text(json.dumps(data, indent=2))
 
-    def _save_version_state(self, observation: str | None) -> None:
-        """
-        Write what is needed to resume from the version the last step saved: the history the
-        model has seen, the observation it will see next, and the budget used so far.
-        """
-        assert self._env is not None
-        if self._env.versions_dir is None:
-            return
-        version = self._env.versions[-1]["version"]
-        version_dir = self._env.versions_dir / f"v{version:03d}"
-        budget = {
-            "steps_used": self._env.current_step,
-            "max_steps": self._env.max_steps,
-            "per_instance_cost_limit": self.model.args.per_instance_cost_limit,
-            "model_stats": self.model.stats.to_dict(),
-        }
-        state: dict[str, Any] = {"history": self._history, "next_observation": observation, "budget": budget}
-        if self.forecasts is not None:
-            state["forecasts"] = self.forecasts.state()
-        try:
-            version_dir.mkdir(parents=True, exist_ok=True)
-            (version_dir / "state.json").write_text(json.dumps(state, indent=2))
-        except Exception:
-            self.logger.warning(f"Failed to write the state of version {version}", exc_info=True)
-
-    def _setup_forecasts(self, env: MLGymEnv, traj_dir: Path | None, observation: str | None) -> None:
+    def _setup_forecasts(self, env: MLGymEnv, traj_dir: Path | None) -> None:
         """Start the decision log when the agent config asks for forecasts at decision points."""
         assert self.config is not None
         assert env.task is not None
@@ -406,30 +382,52 @@ class BaseAgent:
             forecast_dir,
             self.config.decision_template,
             self.config.decision_error_template,
+            self.config.choice_template,
+            self.config.choice_error_template,
             env.task.args.baseline_scores[0]["rmse"],
-            self._args.decision_rule,
         )
         if forecast_dir is not None:
-            self._save_start_state(forecast_dir / "start", observation)
+            try:
+                (forecast_dir / "start").mkdir(parents=True, exist_ok=True)
+                env.archive_workspace(forecast_dir / "start" / "workspace.tar.gz")
+            except Exception:
+                self.logger.warning("Failed to save the starter workspace", exc_info=True)
 
-    def _save_start_state(self, directory: Path, observation: str | None) -> None:
-        """Save the starter workspace and the agent state before the first model call (step 0)."""
+    def _save_choice_state(self, shell_state: str) -> None:
+        """
+        Save what is needed to branch at a choice: the exact messages about to be sent, the agent's history,
+        the budget used, and which saved workspace holds the files. A re-shown choice prompt overwrites the file.
+        """
         assert self._env is not None
-        budget = {
-            "steps_used": self._env.current_step,
-            "max_steps": self._env.max_steps,
-            "per_instance_cost_limit": self.model.args.per_instance_cost_limit,
-            "model_stats": self.model.stats.to_dict(),
+        assert self.forecasts is not None
+        if self.forecasts.directory is None:
+            return
+        version = self.forecasts.start_version
+        state = {
+            "decision": self.forecasts.next_decision,
+            "step": self._env.current_step + 1,
+            "messages": self._last_prompt,
+            "history": self._history,
+            "shell_state": shell_state,
+            "workspace": "forecasts/start/workspace.tar.gz"
+            if version is None
+            else f"versions/v{version:03d}/workspace.tar.gz",
+            "versions": [{k: v for k, v in item.items() if k != "test_predictions"} for item in self._env.versions],
+            "budget": {
+                "steps_used": self._env.current_step,
+                "max_steps": self._env.max_steps,
+                "per_instance_cost_limit": self.model.args.per_instance_cost_limit,
+                "model_stats": self.model.stats.to_dict(),
+                "recent_reply_costs": list(self._reply_costs),
+            },
+            "forecasts": self.forecasts.state(),
         }
-        state: dict[str, Any] = {"history": self._history, "next_observation": observation, "budget": budget}
-        if self.forecasts is not None:
-            state["forecasts"] = self.forecasts.state()
+        path = self.forecasts.directory / "choices" / f"d{self.forecasts.next_decision:03d}.json"
         try:
-            directory.mkdir(parents=True, exist_ok=True)
-            self._env.archive_workspace(directory / "workspace.tar.gz")
-            (directory / "state.json").write_text(json.dumps(state, indent=2))
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(state, indent=2))
         except Exception:
-            self.logger.warning("Failed to save the starting state", exc_info=True)
+            self.logger.warning(f"Failed to save the choice state at {path}", exc_info=True)
 
     def save_results(self) -> None:
         """
@@ -556,6 +554,8 @@ class BaseAgent:
         # model query hooks here
         local_history = self.local_history
         self._last_prompt = self.model.history_to_messages(local_history)  # type: ignore[assignment]
+        if self.forecasts is not None and self.forecasts.phase == "choice":
+            self._save_choice_state(state)
         return self.model.query(local_history)
 
     def _replies_left(self, budget_left: float) -> str:
@@ -653,7 +653,7 @@ class BaseAgent:
             return thought, action, output
 
         if self.forecasts is not None and self.forecasts.pending:
-            return self._read_forecast_reply(output)
+            return self._read_decision_reply(output)
 
         blocklist_fails = 0
 
@@ -677,25 +677,23 @@ class BaseAgent:
         self.logger.warning(f"Malformat limit reached: \n{output}")
         return "Exit due to format error", "exit_format", output
 
-    def _read_forecast_reply(self, output: str) -> tuple[str, str, str]:
-        """Read a reply at a decision point: a valid decision is FORECAST_ACTION, anything else a format error."""
+    def _read_decision_reply(self, output: str) -> tuple[str, str, str]:
+        """Read a forecast or choice reply at a decision point; anything invalid is a format error."""
         assert self.config is not None
         assert self.forecasts is not None
-        error = self.forecasts.read_decision(output, self._last_prompt)
+        phase = self.forecasts.phase
+        error = self.forecasts.read_reply(output, self._last_prompt)
         if error is not None:
-            self.logger.warning(f"NO VALID DECISION ({self.name})\n{error}")
+            self.logger.warning(f"NO VALID {str(phase).upper()} REPLY ({self.name})\n{error}")
             self._no_run_observation = error
             return output, FORMAT_ERROR_ACTION, output
-        parsed = self.forecasts.parsed
-        assert parsed is not None
-        assigned = next(p for p in parsed["proposals"] if p["id"] == parsed["assigned"])
-        template = (
-            self.config.decision_override_template if parsed["overridden"] else self.config.decision_recorded_template
+        if phase == "forecast":
+            self._no_run_observation = self.config.forecasts_recorded_template
+            return output, FORECAST_ACTION, output
+        self._no_run_observation = self.config.decision_recorded_template.format(
+            choice=self.forecasts.parsed, proposal=self.forecasts.chosen()["text"]
         )
-        self._no_run_observation = template.format(
-            choice=parsed["choice"], assigned=parsed["assigned"], proposal=assigned["text"]
-        )
-        return output, FORECAST_ACTION, output
+        return output, CHOICE_ACTION, output
 
     def forward_with_error_check(self, observation: str | None, state: str) -> tuple[str, str, str]:
         """
@@ -875,12 +873,12 @@ class BaseAgent:
         assert self._env is not None
         assert self.config is not None
         versions_before = len(self._env.versions)
-        if action in (FORMAT_ERROR_ACTION, FORECAST_ACTION) and self._env.current_step < self._env.max_steps:
+        if action in NO_RUN_ACTIONS and self._env.current_step < self._env.max_steps:
             # A malformed reply or a decision reply costs a step and runs nothing; the model sees the reason or
-            # the recorded decision next. Past the step cap it goes to env.step, which ends the run.
+            # the recorded reply next. Past the step cap it goes to env.step, which ends the run.
             self._env.current_step += 1
             observation, done = self._no_run_observation or self.config.format_error_template, False
-            if action == FORECAST_ACTION:
+            if action == CHOICE_ACTION:
                 self._env.snapshot_for_diff()
         else:
             observation, _, done, _info = self._env.step(run_action)
@@ -900,8 +898,8 @@ class BaseAgent:
                 observation=observation,
                 spend=stats_delta(stats_before, self.model.stats.to_dict()),
                 format_error=action == FORMAT_ERROR_ACTION,
-                forecast=action == FORECAST_ACTION,
-                ran=action not in (FORMAT_ERROR_ACTION, FORECAST_ACTION)
+                reply=action if action in (FORECAST_ACTION, CHOICE_ACTION) else None,
+                ran=action not in NO_RUN_ACTIONS
                 and not action.startswith("exit")
                 and self._env.current_step <= self._env.max_steps,
                 new_version=new_version,
@@ -909,8 +907,6 @@ class BaseAgent:
                 exit_status=self.info.get("exit_status"),
                 diff=self._env.diff_since_snapshot() if decision_active and (new_version or done) else None,
             )
-        if new_version is not None:
-            self._save_version_state(observation)
 
         execution_time = time.perf_counter() - execution_t0
 
@@ -978,7 +974,7 @@ class BaseAgent:
         self.logger.info(f"Trajectory will be saved to {self.traj_path}")
 
         start_stats = self.model.stats.to_dict()
-        self._setup_forecasts(env, traj_dir, observation)
+        self._setup_forecasts(env, traj_dir)
 
         # Run action/observation loop
         # TODO: run start hooks here

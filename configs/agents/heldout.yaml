@@ -86,15 +86,22 @@ decision_template: |-
   DECISION POINT. Methods tried so far, with the validation RMSE each reached (lower is better):
   {tried}
   Your workspace holds the files of the last method tried.
-  Propose two concrete, different next experiments. Each must be a new idea, not one tried above, and must change the files in your workspace. For each, forecast the validation RMSE that its first successful `validate` will report. Then choose the one you will do.
-  Reply with exactly these five lines and no command: nothing in this reply is run, and your next reply starts the chosen experiment.
+  Propose two concrete, different next experiments. Each must be a new idea, not one tried above, and must change the files in your workspace. For each, forecast the validation RMSE that its first successful `validate` will report. You will choose between them in your next reply.
+  Reply with exactly these four lines and no command: nothing in this reply is run.
   PROPOSAL A: <the change to make, in one sentence>
   FORECAST A: <validation RMSE as a plain number>
   PROPOSAL B: <the change to make, in one sentence>
   FORECAST B: <validation RMSE as a plain number>
-  CHOICE: <A or B>
 decision_error_template: |-
-  Your reply did not include a valid decision: {reason} Nothing was run. Reply with only the five lines PROPOSAL A, FORECAST A, PROPOSAL B, FORECAST B and CHOICE.
+  Your reply did not include valid proposals and forecasts: {reason} Nothing was run. Reply with only the four lines PROPOSAL A, FORECAST A, PROPOSAL B and FORECAST B.
+forecasts_recorded_template: |-
+  Proposals and forecasts recorded. Nothing was run.
+choice_template: |-
+  CHOICE POINT. Choose the proposal you will carry out.
+  Reply with exactly this line and no command: nothing in this reply is run, and your next reply starts the chosen experiment.
+  CHOICE: <A or B>
+choice_error_template: |-
+  Your reply did not include a valid choice: {reason} Nothing was run.
 output_parser: InklingToolCallParser
 history_processor: Last5Observations
 tools:
