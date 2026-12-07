@@ -892,8 +892,7 @@ class MLGymEnv(gym.Env):
                 else:
                     observation = f"Your code produced a valid submission artefact at {submission}.\nBaseline Score: {baseline_sc}\nEvaluation Score: {metrics}".strip()
                 if isinstance(self.task, HeldoutCSVSubmissionTasks):
-                    version = self._save_version(metrics)
-                    observation += f"\nSaved as version {version}."
+                    self._save_version(metrics)
                 return observation, 0, False, info
             else:
                 self.logger.warning(f"Autosubmitting the last valid submission artefact: {submission}")

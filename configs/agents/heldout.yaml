@@ -28,7 +28,7 @@ system_template: |-
   You're free to use any other bash commands you want (e.g. find, grep, cat, ls, cd) in addition to the special commands listed above.
   However, the environment does NOT support interactive session commands (e.g. python, vim), so please do not invoke them.
   Your goal is to achieve the best possible score, not just to submit your first working solution. Consider strategies like validating your answer using the `validate` command, manually spot-checking predictions, building custom validation sets and grading functions, and comparing different algorithms.
-  Your budget is a fixed amount of money for model use. Each reply costs the tokens of the whole prompt you read (these instructions and your recent history) plus the tokens you write; running commands is free. After every action you see the amount spent and left, and about how many more replies it pays for at your recent rate. The task is never finished: there is no way to stop early, and a reply that does nothing still costs money. Until the budget runs out, every reply should work towards a better validated version. Every `validate` saves a version, and the best one is kept automatically, so trying new ideas never risks your result. Work that is not validated is not saved. Saved versions cannot be brought back: you always continue from the files in your workspace. Validate after each improvement. When the budget runs out, the session ends and the reply that went over the budget is not run.
+  Your budget is a fixed amount of money for model use. Each reply costs the tokens of the whole prompt you read (these instructions and your recent history) plus the tokens you write; running commands is free. After every action you see the amount spent and left, and about how many more replies it pays for at your recent rate. The task is never finished: there is no way to stop early, and a reply that does nothing still costs money. Until the budget runs out, every reply should work towards a better validation score. The best validated result is kept automatically, so trying new ideas never risks your result. Work that is not validated does not count. You always continue from the files in your workspace. Validate after each improvement. When the budget runs out, the session ends and the reply that went over the budget is not run.
 
   IMPORTANT TIPS:
   1. Always start by trying to understand the baseline script if available. This will give you an idea of one possible solution for the task and the baseline scores that you have to beat.
@@ -55,7 +55,7 @@ task_template: |-
   INSTRUCTIONS:
   Now, you're going to train a model to improve performance on this task. Your terminal session has started and you're in the workspace root directory. You can use any bash commands or the special interface to help you. Edit all the file you need or create a new training script.
   Remember, YOU CAN ONLY ENTER ONE COMMAND AT A TIME. You should always wait for feedback after every command.
-  Your code should produce valid submission artefacts. Follow the SUBMISSION FORMAT section above, and see the SCORING section for how versions are saved and how your final result is chosen.
+  Your code should produce valid submission artefacts. Follow the SUBMISSION FORMAT section above, and see the SCORING section for how your final result is chosen.
 
   Note however that you cannot use any interactive session commands (e.g. python, vim) in this environment, but you can write scripts and run them. E.g. you can write a python script and then run it with `python <script_name>.py`.
 
@@ -83,8 +83,10 @@ demonstration_template: |
   {demonstration}
   --- END OF DEMONSTRATION ---
 decision_template: |-
-  DECISION POINT. Current best validation RMSE: {incumbent_rmse:,.0f} ({incumbent_source}). Your workspace holds {workspace_source}. Both experiments change the files in your workspace.
-  Propose two concrete, different next experiments. For each, forecast the validation RMSE that its first successful `validate` will report. Then choose the one you will do.
+  DECISION POINT. Methods tried so far, with the validation RMSE each reached (lower is better):
+  {tried}
+  Your workspace holds the files of the last method tried.
+  Propose two concrete, different next experiments. Each must be a new idea, not one tried above, and must change the files in your workspace. For each, forecast the validation RMSE that its first successful `validate` will report. Then choose the one you will do.
   Reply with exactly these five lines and no command: nothing in this reply is run, and your next reply starts the chosen experiment.
   PROPOSAL A: <the change to make, in one sentence>
   FORECAST A: <validation RMSE as a plain number>

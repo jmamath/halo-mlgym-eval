@@ -290,6 +290,12 @@ def build_run(run_dir: Path, cfg: dict[str, Any], task_files: dict[str, Any]) ->
     info = traj.get("info") or {}
     steps = traj["trajectory"]
     primary = cfg["metrics"]["primary"]
+    decisions_path = run_dir / "forecasts" / "decisions.json"
+    decision_prompts: dict[int, str] = {}
+    if decisions_path.exists():
+        for record in load_json(decisions_path).get("records", []):
+            text = record["prompt"][-1]["content"]
+            decision_prompts[record["step"] - 1] = text[text.find("DECISION POINT") :] if "DECISION POINT" in text else text
     held_out = cfg["scored_object"] == "saved_version"
 
     files = Files()
@@ -318,6 +324,8 @@ def build_run(run_dir: Path, cfg: dict[str, Any], task_files: dict[str, Any]) ->
             "target": None,
             "new_version": None,
         }
+        if i in decision_prompts:
+            ev["decision_prompt"] = decision_prompts[i]
         parts = split_response(s.get("response"), action)
         if parts:
             ev["before"], ev["after"] = parts
@@ -472,9 +480,9 @@ def build_run(run_dir: Path, cfg: dict[str, Any], task_files: dict[str, Any]) ->
                 if cmd == "validate":
                     ev["outcome"] = "failed"
                 notes.append("No score: the validation did not return metrics.")
-            saved_match = re.search(r"Saved as version (\d+)\.", obs)
-            if held_out and saved_match:
-                number = int(saved_match.group(1))
+            if held_out and metrics:
+                # Every scored held-out validation saves the next version.
+                number = sum(1 for e in events if e.get("saved_version")) + 1
                 snapshot = read_saved_version(run_dir, number)
                 ev["saved_version"] = number
                 if snapshot is None:

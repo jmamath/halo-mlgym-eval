@@ -13,7 +13,7 @@ description: |-
   - `submission.csv`: predictions for `data/test.csv`.
 
   SCORING:
-  `validate` deletes any existing prediction files, runs `python train.py` with fixed random seeds, scores the new `validation_submission.csv` on the hidden validation prices, and saves your workspace as a version. When the session ends, the version with the best validation RMSE is scored on the hidden test prices. That test score is your final result.
+  `validate` deletes any existing prediction files, runs `python train.py` with fixed random seeds, scores the new `validation_submission.csv` on the hidden validation prices, and keeps a copy of your workspace. When the session ends, the copy with the best validation RMSE is scored on the hidden test prices. That test score is your final result.
 dataset_configs:
 - datasets/housePriceHeldout.yaml
 task_entrypoint: HeldoutCSVSubmissionTasks

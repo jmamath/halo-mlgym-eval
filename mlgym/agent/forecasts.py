@@ -106,14 +106,12 @@ class ForecastLog:
         self.parsed: dict[str, Any] | None = None
         self.prompt: list[dict[str, str]] | None = None
         self.start_version: int | None = None
+        self.tried: dict[str, int] = {"the starter train.py": round(baseline_rmse)}
 
     def prompt_suffix(self) -> str | None:
         if not self.pending:
             return None
-        workspace = "the starter code" if self.start_version is None else f"version {self.start_version}"
-        return self.template.format(
-            incumbent_rmse=self.incumbent["rmse"], incumbent_source=self.incumbent["source"], workspace_source=workspace
-        )
+        return self.template.format(tried=json.dumps(self.tried, indent=2))
 
     def read_decision(self, thought: str, prompt: list[dict[str, str]]) -> str | None:
         """Parse a reply at a decision point. Return the format error to show the model, or None."""
@@ -130,6 +128,7 @@ class ForecastLog:
     def state(self) -> dict[str, Any]:
         return {
             "incumbent": dict(self.incumbent),
+            "tried": dict(self.tried),
             "pending": self.pending,
             "decisions": len(self.records),
             "rule": self.rule,
@@ -217,6 +216,7 @@ class ForecastLog:
             "assigned_forecast_error": assigned["forecast_rmse"] - rmse,
         }
         self._close(outcome, diff)
+        self.tried[assigned["text"]] = round(rmse)
         if rmse < self.incumbent["rmse"]:
             self.incumbent = {"rmse": rmse, "source": f"version {version['version']}"}
         self.start_version = version["version"]
