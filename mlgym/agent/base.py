@@ -209,6 +209,9 @@ class BaseAgent:
         self._no_run_observation: str | None = None
         self._reply_costs: deque[float] = deque(maxlen=RECENT_REPLIES)
         self._last_prompt: list[dict[str, str]] = []
+        # a reply and its spend to use in place of the next model call, when a run is resumed at a choice
+        self._injected_reply: tuple[str, dict[str, Any]] | None = None
+        self._last_prompt_at_choice: list[dict[str, str]] = []
         # FIXME: Trace is not a custom logging level, and is thus not recognized by mypy.
         self._default_logging_level = logging.INFO if args.log_verbose_to_console else logging.TRACE  # type: ignore
 
@@ -561,7 +564,25 @@ class BaseAgent:
         self._last_prompt = self.model.history_to_messages(local_history)  # type: ignore[assignment]
         if self.forecasts is not None and self.forecasts.phase == "choice":
             self._save_choice_state(state)
+        if self._injected_reply is not None:
+            self._last_prompt_at_choice = self._last_prompt
+            return self._use_injected_reply()
         return self.model.query(local_history)
+
+    def _use_injected_reply(self) -> str:
+        """Return the injected reply instead of querying the model, and charge its recorded spend."""
+        from mlgym.backend.base import APIStats
+
+        assert self._injected_reply is not None
+        reply, spend = self._injected_reply
+        self._injected_reply = None
+        stats = self.model.stats.to_dict()
+        for key in ("api_calls", "tokens_sent", "tokens_received", "total_cost"):
+            stats[key] += spend[key]
+        stats["task_cost"] += spend["total_cost"]
+        self.model.stats = APIStats(**stats)
+        self.logger.info(f"Injected reply ({self.name}): {reply!r}, charged {spend}")
+        return reply
 
     def _replies_left(self, budget_left: float) -> str:
         """How many more replies the budget pays for at the average cost of the recent ones."""
@@ -928,6 +949,78 @@ class BaseAgent:
         self.info["model_stats"] = model_stats.to_dict()
         return observation, done
 
+    def _run_loop(self, observation: str | None, start_stats: dict[str, Any], max_new_steps: int | None = None) -> None:
+        """Run steps until the run ends, or until `max_new_steps` steps have run (then without final scoring)."""
+        done = False
+        new_steps = 0
+        while not done:
+            try:
+                observation, done = self._run_step(observation)
+            except Exception as e:
+                self.logger.warning(f"Error in run step: {e}\nExiting environment...")
+                done = True
+                if self.forecasts is not None:
+                    self.forecasts.finish(f"run error: {e}")
+            new_steps += 1
+            self.save_trajectory()
+            if done:
+                self.save_results()
+            elif max_new_steps is not None and new_steps >= max_new_steps:
+                break
+        if self.forecasts is not None:
+            self.forecasts.write({"spend_check": self.forecasts.reconcile(self.model.stats.to_dict(), start_stats)})
+
+    def resume_at_choice(
+        self,
+        env: MLGymEnv,
+        checkpoint: dict[str, Any],
+        observation: str | None,
+        reply: str,
+        spend: dict[str, Any],
+        traj_dir: Path | None = None,
+        max_new_steps: int | None = None,
+    ) -> dict[str, Any]:
+        """
+        Continue a run from a choice checkpoint (`forecasts/choices/dNNN.json`) in an environment whose workspace,
+        versions and step count were already restored. The choice prompt is rebuilt from the saved history and
+        state, `reply` stands in for the model's choice reply and `spend` is charged for it, and the run goes on
+        as usual. Returns whether the rebuilt choice prompt matched the saved one.
+        """
+        assert env.task is not None
+        assert env.container is not None
+        self.init_environment_vars(env)
+        self.setup(env.task.args)
+        self.trajectory = Trajectory()
+        self._env = env
+        self.info = AgentInfo()
+        self.traj_dir = traj_dir
+        self._setup_forecasts(env, traj_dir)
+        assert self.forecasts is not None, "the agent config does not ask for forecasts"
+
+        shell = json.loads(checkpoint["shell_state"])
+        env.communicate(f"cd {shell['working_dir']}")
+        if shell["open_file"] != "n/a":
+            env.communicate(f"export CURRENT_FILE={shell['open_file']}")
+
+        from mlgym.backend.base import APIStats
+
+        budget = checkpoint["budget"]
+        self.model.stats = APIStats(**budget["model_stats"])
+        self._reply_costs.clear()
+        self._reply_costs.extend(budget["recent_reply_costs"])
+        saved_prompt = checkpoint["history"][-1]
+        self._history = [dict(item) for item in checkpoint["history"][:-1]]
+        self.forecasts.restore(checkpoint["forecasts"], checkpoint["decision"], checkpoint["messages"][:-2])
+        start_stats = self.model.stats.to_dict()
+        self._injected_reply = (reply, spend)
+
+        self._run_loop(observation, start_stats, max_new_steps)
+        rebuilt = self._history[len(checkpoint["history"]) - 1]
+        return {
+            "choice_prompt_matches": rebuilt["role"] == "user" and rebuilt["content"] == saved_prompt["content"],
+            "messages_match": self._last_prompt_at_choice == checkpoint["messages"],
+        }
+
     def run(
         self,
         env: MLGymEnv,
@@ -980,26 +1073,7 @@ class BaseAgent:
 
         start_stats = self.model.stats.to_dict()
         self._setup_forecasts(env, traj_dir)
-
-        # Run action/observation loop
-        # TODO: run start hooks here
-        done = False
-        while not done:
-            try:
-                observation, done = self._run_step(observation)
-            except Exception as e:
-                self.logger.warning(f"Error in run step: {e}\nExiting environment...")
-                done = True
-                if self.forecasts is not None:
-                    self.forecasts.finish(f"run error: {e}")
-
-            self.save_trajectory()
-            if done:
-                done = True
-                self.save_results()
-        if self.forecasts is not None:
-            self.forecasts.write({"spend_check": self.forecasts.reconcile(self.model.stats.to_dict(), start_stats)})
-        # TODO: run done hooks here
+        self._run_loop(observation, start_stats)
 
         if self.traj_path is not None:
             self.logger.info(f"Trajectory saved to {self.traj_path}")

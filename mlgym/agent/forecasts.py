@@ -154,6 +154,7 @@ class ForecastLog:
         self.forecast: dict[str, Any] | None = None
         self.start_version: int | None = None
         self.tried: dict[str, int] = {"the starter train.py": round(baseline_rmse)}
+        self.first_decision = 1
 
     @property
     def pending(self) -> bool:
@@ -161,7 +162,23 @@ class ForecastLog:
 
     @property
     def next_decision(self) -> int:
-        return len(self.records) + 1
+        return self.first_decision + len(self.records)
+
+    def restore(self, state: dict[str, Any], decision: int, forecast_prompt: list[dict[str, str]]) -> None:
+        """Continue from the state saved at the choice of `decision` (see `state()`)."""
+        if state.get("num_proposals", 2) != self.num_proposals:
+            msg = f"The checkpoint has {state.get('num_proposals', 2)} proposals, this run {self.num_proposals}."
+            raise ValueError(msg)
+        self.incumbent = dict(state["incumbent"])
+        self.tried = dict(state["tried"])
+        self.phase = state["phase"]
+        self.start_version = state["start_version"]
+        self.forecast = None if state["forecast"] is None else {**state["forecast"], "prompt": forecast_prompt}
+        self.first_decision = decision
+        self.records = []
+        self.open = None
+        self.waiting_steps = []
+        self.parsed = None
 
     def prompt_suffix(self) -> str | None:
         if self.phase == "forecast":
