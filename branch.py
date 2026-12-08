@@ -6,7 +6,8 @@ right before the model chose among its proposals. This script starts a fresh con
 `args.yaml`, restores that state, puts `CHOICE: <letter>` where the model's choice reply would be, charges the
 spend the original choice call had, and continues the run as usual until its budget or step cap. Both branches
 of a decision therefore start execution with the same remaining budget and steps. Each branch writes its own
-folder under `<run>/branches/`.
+folder under `<run>/branches/`, with copies of the versions it inherits, so a branch can be forked again
+like a full run.
 
     python branch.py <run> --decision 1 --choice C --host_url https://<job>--8000.hf.jobs/v1
     python branch.py <run> --decision 1 --choice A --max_new_steps 2 ...   # replay the recorded choice briefly
@@ -86,6 +87,12 @@ def restore_environment(env: MLGymEnv, run_dir: Path, checkpoint: dict[str, Any]
     env.current_step = checkpoint["budget"]["steps_used"]
 
 
+def steps_before(run_dir: Path) -> int:
+    """Steps taken before a run's trajectory starts: none for a full run, those before the fork for a branch."""
+    meta = run_dir / "branch.json"
+    return json.loads(meta.read_text())["choice_step"] - 1 if meta.exists() else 0
+
+
 def compare_with_original(run_dir: Path, branch_dir: Path, first_index: int) -> dict[str, Any]:
     """Count the history messages from `first_index` on that equal the original run's, up to the first difference."""
     original = json.loads((run_dir / "housePriceHeldout.traj").read_text())["history"]
@@ -125,7 +132,7 @@ def main() -> int:
         return 1
     reply = f"CHOICE: {choice}"
     trajectory = json.loads((run_dir / "housePriceHeldout.traj").read_text())["trajectory"]
-    observation = trajectory[checkpoint["step"] - 2]["observation"]
+    observation = trajectory[checkpoint["step"] - 2 - steps_before(run_dir)]["observation"]
 
     run_args = yaml.safe_load((run_dir / "args.yaml").read_text())
     model = run_args["agent"]["model"]
@@ -141,6 +148,9 @@ def main() -> int:
         branch_dir = branch_dir.with_name(f"{name}-{n}")
         n += 1
     branch_dir.mkdir(parents=True)
+    for version in checkpoint["versions"]:
+        name_v = f"v{version['version']:03d}"
+        shutil.copytree(run_dir / "versions" / name_v, branch_dir / "versions" / name_v)
     agent = BaseAgent("primary_0", agent_arguments(run_args["agent"]))
     add_file_handler(
         branch_dir / f"run-{started:%y%m%d%H%M%S}.log",
