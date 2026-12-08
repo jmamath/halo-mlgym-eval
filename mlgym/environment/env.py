@@ -50,6 +50,7 @@ from mlgym.environment.utils import (
     PROCESS_DONE_MARKER_END,
     PROCESS_DONE_MARKER_START,
     NoOutputTimeoutError,
+    StalledError,
     copy_anything_from_container,
     copy_anything_to_container,
     copy_file_to_container,
@@ -79,6 +80,13 @@ GLOBAL_WORKSPACE_DIR = Path(os.getenv("MLGYM_WORKSPACE_PATH", str(REPO_ROOT / "w
 EDIT_PATTERN = re.compile(r"^edit\s+(\d+):(\d+)(?:\n|$|\s)", re.MULTILINE)
 DIFF_SNAPSHOT = "/tmp/mlgym_decision_start"
 TRAIN_COMMANDS = ["torchrun", "python", "python3", "accelerate", "deepspeed"]
+# commands allowed to run longer than this are stopped once their processes use no CPU for this long (0: off)
+STALL_TIMEOUT = float(os.getenv("MLGYM_STALL_TIMEOUT", "60"))
+FROZEN_MESSAGE = (
+    f"EXECUTION STOPPED BECAUSE THE COMMAND FROZE: ITS PROCESSES USED NO CPU FOR {STALL_TIMEOUT:.0f} SECONDS."
+    " This was not the time limit of the compute policy. Freezes like this happen occasionally;"
+    " running the same command again usually works."
+)
 
 yaml.add_representer(str, multiline_representer)
 yaml.representer.SafeRepresenter.add_representer(str, multiline_representer)  # type: ignore
@@ -466,12 +474,15 @@ class MLGymEnv(gym.Env):
             try:
                 observation += e.args[1] if len(e.args) > 1 else ""
                 observation += self.interrupt()
-                observation += "\nEXECUTION TIMED OUT"
-                observation += (
-                    f" BECAUSE NO OUTPUT WAS PRODUCED FOR MORE THAN {AGENT_ACTION_NO_OUTPUT_TIMEOUT} SECONDS.\nPLEASE REFINE YOUR RUNNING COMMAND SO IT WILL PRODUCE OUTPUT IN THE SPECIFIED TIME FRAME."
-                    if isinstance(e, NoOutputTimeoutError)
-                    else f" BECAUSE THE COMMAND WAS RUNNING FOR MORE THAN {timeout} SECONDS."
-                )
+                if isinstance(e, StalledError):
+                    observation += f"\n{FROZEN_MESSAGE}"
+                else:
+                    observation += "\nEXECUTION TIMED OUT"
+                    observation += (
+                        f" BECAUSE NO OUTPUT WAS PRODUCED FOR MORE THAN {AGENT_ACTION_NO_OUTPUT_TIMEOUT} SECONDS.\nPLEASE REFINE YOUR RUNNING COMMAND SO IT WILL PRODUCE OUTPUT IN THE SPECIFIED TIME FRAME."
+                        if isinstance(e, NoOutputTimeoutError)
+                        else f" BECAUSE THE COMMAND WAS RUNNING FOR MORE THAN {timeout} SECONDS."
+                    )
             except RuntimeError as er:
                 observation += er.args[1] if len(er.args) > 1 else ""
                 observation += "\nEXECUTION TIMED OUT AND INTERRUPT FAILED. RESTARTING PROCESS."
@@ -803,12 +814,14 @@ class MLGymEnv(gym.Env):
 
         assert self.container_obj is not None
         assert self.container is not None
-        pids = self.get_pids()
+        # The whole tree: a process started in a subshell, as by `validate`, is not a direct child of the shell.
+        pids = self.descendant_pids()
         for pid, name in pids:
-            # Sending signal several times ensures the the process is dead
             self.logger.warning(f"Killing process {pid}: {name}")
+        if pids:
+            # Sending signal several times ensures the the process is dead
             for _ in range(3):
-                self.container_obj.exec_run(f"kill -9 {pid}")
+                self.container_obj.exec_run(["kill", "-9", *[pid for pid, _ in pids]])
         observation = ""
         try:
             observation += read_with_timeout_pid(self.container, self.get_pids, 60)
@@ -824,6 +837,44 @@ class MLGymEnv(gym.Env):
             msg = "Failed to interrupt container"
             raise RuntimeError(msg) from e
         return observation
+
+    def cpu_ticks(self) -> int | None:
+        """
+        CPU time used so far by the container's shell and everything it started, in clock ticks, children
+        that ended included. Processes started with `docker exec` (parent 0), such as this reader, are left out.
+        """
+        if self.container_obj is None:
+            return None
+        try:
+            result = self.container_obj.exec_run(["sh", "-c", "cat /proc/[0-9]*/stat 2>/dev/null"])
+        except Exception:
+            return None
+        total = 0
+        for line in result.output.decode(errors="replace").splitlines():
+            pid, _, rest = line.partition(" ")
+            fields = rest[rest.rfind(")") + 2 :].split()
+            if len(fields) < 15 or (fields[1] == "0" and pid != "1"):
+                continue
+            total += sum(int(x) for x in fields[11:15])
+        return total
+
+    def descendant_pids(self) -> list[tuple[str, str]]:
+        """All processes started, directly or not, by the container's shell, as (pid, name)."""
+        assert self.container_obj is not None
+        rows = self.container_obj.exec_run("ps -eo pid,comm,ppid --no-headers").output.decode().split("\n")
+        procs = [row.split() for row in rows if len(row.split()) == 3]
+        tree = set(self.parent_pids)
+        found: list[tuple[str, str]] = []
+        grew = True
+        while grew:
+            grew = False
+            for pid, name, ppid in procs:
+                if ppid in tree and pid not in tree:
+                    tree.add(pid)
+                    if name != "ps":
+                        found.append((pid, name))
+                    grew = True
+        return found
 
     def get_pids(self, all_pids: bool = False) -> list[tuple[int, str]]:
         """
@@ -927,6 +978,26 @@ class MLGymEnv(gym.Env):
                 return observation, 0, True, info
         except KeyboardInterrupt:
             raise
+        except TimeoutError as e:
+            self.interrupt()
+            if action == "validate":
+                command = f"`python {getattr(self.task, 'entry_point', 'train.py')}`"
+                if isinstance(e, StalledError):
+                    observation = (
+                        f"Error: {command} froze: its processes used no CPU for {STALL_TIMEOUT:.0f} seconds, so it"
+                        " was stopped. This was not the time limit of the compute policy. Freezes like this happen"
+                        " occasionally; running `validate` again usually works. Nothing was scored."
+                    )
+                else:
+                    observation = (
+                        f"Error: {command} was stopped after {self.task.args.training_timeout} seconds,"
+                        " the limit of the compute policy. Nothing was scored."
+                    )
+                self.logger.warning("Validation run timed out")
+                return observation, 0, False, info
+            observation = f"Exited ({action})"
+            info["exit_status"] = f"TimeoutError ({action})"
+            return observation, 0, True, info
         except Exception as e:
             if action == "validate":
                 observation = f"Error: {e}"
@@ -1241,7 +1312,13 @@ class MLGymEnv(gym.Env):
             raise RuntimeError(msg) from e
 
         try:
-            buffer, exit_code = read_with_timeout(self.container, timeout_duration, no_output_timeout_duration)
+            buffer, exit_code = read_with_timeout(
+                self.container,
+                timeout_duration,
+                no_output_timeout_duration,
+                cpu_ticks=self.cpu_ticks,
+                stall_timeout=STALL_TIMEOUT if timeout_duration > STALL_TIMEOUT else 0,
+            )
         except Exception:
             msg = f"Read with timeout failed on input:\n---\n{input}\n---"
             self.logger.exception(msg)

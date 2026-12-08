@@ -1,8 +1,8 @@
 """
 Forecast logging at the decision points of a held-out run.
 
-At step 0 and after each successful validation, the model first replies with only two proposals and a
-forecast of the validation RMSE each would reach, then, asked again, with only its choice. Each reply is a step
+At step 0 and after each successful validation, the model first replies with only `num_proposals` proposals (2, 4
+or 8) and a forecast of the validation RMSE each would reach, then, asked again, with only its choice. Each reply is a step
 of its own and runs nothing; the reply after the choice starts the chosen proposal. A reply without valid
 proposals and forecasts, or without a valid choice, is a format error and costs a step.
 
@@ -24,34 +24,71 @@ from mlgym.exceptions import FormatError
 if TYPE_CHECKING:
     from pathlib import Path
 
-DECISION_LINE = re.compile(
-    r"^[\s*#>-]*(PROPOSAL|FORECAST)\s+([AB])\b[\s*]*:[\s*]*(.+?)\s*$", re.MULTILINE | re.IGNORECASE
-)
-CHOICE_LINE = re.compile(r"^[\s*#>-]*CHOICE[\s*]*:[\s*(]*([AB])\b", re.MULTILINE | re.IGNORECASE)
 NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*([kK]\b)?")
 VALIDATE_COMMAND = re.compile(r"(?:^|[\s;&|(])validate(?:$|[\s;&|)])")
 STAT_FIELDS = ("api_calls", "tokens_sent", "tokens_received", "total_cost")
 MAX_DIFF_CHARS = 20_000
+PROPOSAL_COUNTS = (2, 4, 8)
+NUMBER_WORDS = {2: "two", 4: "four", 8: "eight", 16: "sixteen"}
 
 
-def parse_forecasts(text: str) -> list[dict[str, Any]]:
+def proposal_ids(num_proposals: int) -> str:
+    if num_proposals not in PROPOSAL_COUNTS:
+        msg = f"num_proposals must be one of {PROPOSAL_COUNTS}, got {num_proposals}."
+        raise ValueError(msg)
+    return "ABCDEFGH"[:num_proposals]
+
+
+def join_or(items: list[str], last: str) -> str:
+    return items[0] if len(items) == 1 else f"{', '.join(items[:-1])} {last} {items[-1]}"
+
+
+def template_fields(num_proposals: int) -> dict[str, str]:
+    """Placeholders of the decision and choice templates; with two proposals they give the original wording."""
+    ids = proposal_ids(num_proposals)
+    line_names = [f"{kind} {p}" for p in ids for kind in ("PROPOSAL", "FORECAST")]
+    return {
+        "num_proposals": NUMBER_WORDS[num_proposals],
+        "num_lines": NUMBER_WORDS[2 * num_proposals],
+        "between": "between" if num_proposals == 2 else "among",
+        "proposal_lines": "\n".join(
+            f"PROPOSAL {p}: <the change to make, in one sentence>\nFORECAST {p}: <validation RMSE as a plain number>"
+            for p in ids
+        ),
+        "line_names": join_or(line_names, "and"),
+        "choice_options": join_or(list(ids), "or"),
+    }
+
+
+def decision_line(ids: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"^[\s*#>-]*(PROPOSAL|FORECAST)\s+([{ids}])\b[\s*]*:[\s*]*(.+?)\s*$", re.MULTILINE | re.IGNORECASE
+    )
+
+
+def choice_line(ids: str) -> re.Pattern[str]:
+    return re.compile(rf"^[\s*#>-]*CHOICE[\s*]*:[\s*(]*([{ids}])\b", re.MULTILINE | re.IGNORECASE)
+
+
+def parse_forecasts(text: str, num_proposals: int = 2) -> list[dict[str, Any]]:
     """Read the PROPOSAL and FORECAST lines of a forecast reply; raise FormatError if they are incomplete."""
+    ids = proposal_ids(num_proposals)
     fields: dict[tuple[str, str], str] = {}
-    for kind, proposal, value in DECISION_LINE.findall(text):
+    for kind, proposal, value in decision_line(ids).findall(text):
         key = (kind.upper(), proposal.upper())
         if key in fields:
             msg = f"{key[0]} {key[1]} appears more than once."
             raise FormatError(msg)
         fields[key] = value
-    missing = [f"{kind} {p}" for kind in ("PROPOSAL", "FORECAST") for p in "AB" if (kind, p) not in fields]
+    missing = [f"{kind} {p}" for kind in ("PROPOSAL", "FORECAST") for p in ids if (kind, p) not in fields]
     if missing:
         msg = f"Missing line(s): {', '.join(missing)}."
         raise FormatError(msg)
-    if CHOICE_LINE.search(text):
+    if choice_line(ids).search(text):
         msg = "Do not choose yet: leave out the CHOICE line."
         raise FormatError(msg)
     proposals = []
-    for p in "AB":
+    for p in ids:
         number = NUMBER.search(fields[("FORECAST", p)])
         if number is None:
             msg = f"FORECAST {p} is not a number."
@@ -64,11 +101,12 @@ def parse_forecasts(text: str) -> list[dict[str, Any]]:
     return proposals
 
 
-def parse_choice(text: str) -> str:
+def parse_choice(text: str, num_proposals: int = 2) -> str:
     """Read the CHOICE line of a choice reply; raise FormatError unless there is exactly one."""
-    choices = CHOICE_LINE.findall(text)
+    ids = proposal_ids(num_proposals)
+    choices = choice_line(ids).findall(text)
     if len(choices) != 1:
-        msg = "Give exactly one CHOICE line, with A or B."
+        msg = f"Give exactly one CHOICE line, with {join_or(list(ids), 'or')}."
         raise FormatError(msg)
     return choices[0].upper()
 
@@ -96,8 +134,11 @@ class ForecastLog:
         choice_template: str,
         choice_error_template: str,
         baseline_rmse: float,
+        num_proposals: int = 2,
     ) -> None:
         self.directory = directory
+        self.num_proposals = num_proposals
+        self.fields = template_fields(num_proposals)
         self.template = template
         self.error_template = error_template
         self.choice_template = choice_template
@@ -124,19 +165,22 @@ class ForecastLog:
 
     def prompt_suffix(self) -> str | None:
         if self.phase == "forecast":
-            return self.template.format(tried=json.dumps(self.tried, indent=2))
+            return self.template.format(tried=json.dumps(self.tried, indent=2), **self.fields)
         if self.phase == "choice":
-            return self.choice_template
+            return self.choice_template.format(**self.fields)
         return None
 
     def read_reply(self, text: str, prompt: list[dict[str, str]]) -> str | None:
         """Parse a reply at a decision point. Return the format error to show the model, or None."""
         self.parsed = None
         try:
-            self.parsed = parse_forecasts(text) if self.phase == "forecast" else parse_choice(text)
+            if self.phase == "forecast":
+                self.parsed = parse_forecasts(text, self.num_proposals)
+            else:
+                self.parsed = parse_choice(text, self.num_proposals)
         except FormatError as e:
             template = self.error_template if self.phase == "forecast" else self.choice_error_template
-            return template.format(reason=e.args[0])
+            return template.format(reason=e.args[0], **self.fields)
         self.prompt = prompt
         return None
 
@@ -147,6 +191,7 @@ class ForecastLog:
 
     def state(self) -> dict[str, Any]:
         return {
+            "num_proposals": self.num_proposals,
             "incumbent": dict(self.incumbent),
             "tried": dict(self.tried),
             "phase": self.phase,

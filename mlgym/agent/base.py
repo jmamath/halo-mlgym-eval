@@ -80,7 +80,9 @@ class AgentConfig(FlattenedAccess, FrozenSerializable):
     # shown after a valid forecast reply, before the choice prompt
     forecasts_recorded_template: str = "Proposals and forecasts recorded. Nothing was run."
     # appended to the prompt after a valid forecast reply: asks for the choice only
-    choice_template: str = "Choose the proposal you will carry out. Reply with only this line:\nCHOICE: <A or B>"
+    choice_template: str = (
+        "Choose the proposal you will carry out. Reply with only this line:\nCHOICE: <{choice_options}>"
+    )
     # shown instead of the format error when a choice reply has no valid choice
     choice_error_template: str = "Your reply did not include a valid choice: {reason} Nothing was run."
     # shown after a valid choice reply; the next reply carries out the chosen proposal
@@ -143,6 +145,8 @@ class AgentArguments(FlattenedAccess, FrozenSerializable):
     log_verbose_to_console: bool = False
     # ask for proposals, forecasts and a choice at decision points, when the agent config has a decision template
     forecasts: bool = True
+    # number of proposals asked for at each decision point: 2, 4 or 8
+    num_proposals: int = 2
 
     def __post_init__(self) -> None:
         if self.config is None and self.agent_config_path is not None:
@@ -385,6 +389,7 @@ class BaseAgent:
             self.config.choice_template,
             self.config.choice_error_template,
             env.task.args.baseline_scores[0]["rmse"],
+            self._args.num_proposals,
         )
         if forecast_dir is not None:
             try:

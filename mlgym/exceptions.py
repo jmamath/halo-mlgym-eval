@@ -24,3 +24,7 @@ class RateLimitExceededError(Exception):
 
 class NoOutputTimeoutError(TimeoutError):
     pass
+
+
+class StalledError(TimeoutError):
+    """A command stopped because its processes used no CPU for too long: frozen, not slow."""

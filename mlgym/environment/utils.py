@@ -28,7 +28,7 @@ import docker.errors
 import docker.types
 from docker.models.containers import Container
 
-from mlgym.exceptions import NoOutputTimeoutError
+from mlgym.exceptions import NoOutputTimeoutError, StalledError
 from mlgym.utils.log import get_logger
 
 if TYPE_CHECKING:
@@ -42,13 +42,21 @@ PROCESS_DONE_MARKER_START = "///PROCESS-DONE:"
 PROCESS_DONE_MARKER_END = ":PROCESS-DONE///"
 PROCESS_DONE_REGEX = re.compile(rf"{PROCESS_DONE_MARKER_START}(.+?){PROCESS_DONE_MARKER_END}")
 TQDM_PATTERN = re.compile(r"(?:.*?:\s*)?(\d+%\|.*?\|.*\[.*?\])")
+# Frozen-command watchdog: CPU time is sampled every STALL_POLL seconds; a sample that grew by less than
+# STALL_MIN_TICKS clock ticks (1/100 s) is quiet, and stall_timeout seconds of quiet samples mean frozen.
+STALL_POLL = 15.0
+STALL_MIN_TICKS = 10
 
 # ! NOTE: Most of this file can be moved to containerization module. Issue #20
 
 
 # FIXME: Move to containerization module and fix complexity. Issue #20
 def read_with_timeout(  # noqa: C901
-    container: subprocess.Popen, timeout_duration: float, no_output_timeout_duration: float
+    container: subprocess.Popen,
+    timeout_duration: float,
+    no_output_timeout_duration: float,
+    cpu_ticks: Callable[[], int | None] | None = None,
+    stall_timeout: float = 0,
 ) -> tuple[str, str]:
     """
     Read data from a subprocess with timeout constraints.
@@ -60,6 +68,8 @@ def read_with_timeout(  # noqa: C901
         container: Subprocess container to read from
         timeout_duration: Maximum total execution time in seconds
         no_output_timeout_duration: Maximum time without output in seconds
+        cpu_ticks: Returns the CPU time used so far by the container's processes, in clock ticks
+        stall_timeout: Stop with StalledError once the CPU time has not grown for this long (0: off)
 
     Returns:
         tuple[str, str]: Tuple containing:
@@ -69,6 +79,7 @@ def read_with_timeout(  # noqa: C901
     Raises:
         TimeoutError: If timeout_duration is reached
         NoOutputTimeoutError: If no_output_timeout_duration is reached
+        StalledError: If the processes used no CPU for stall_timeout seconds
         RuntimeError: If subprocess exits unexpectedly
         ValueError: If process completion marker not found
     """
@@ -92,8 +103,24 @@ def read_with_timeout(  # noqa: C901
         return bool(select.select([fd], [], [], 0.01)[0])
 
     process_done = False
+    watch = cpu_ticks is not None and stall_timeout > 0
+    next_poll = start_time + STALL_POLL
+    last_ticks: int | None = None
+    quiet_since = start_time
+    stalled = False
 
     while time.time() < min(end_time, end_time_no_output):
+        if watch and time.time() >= next_poll:
+            now = time.time()
+            next_poll = now + STALL_POLL
+            ticks = cpu_ticks()  # type: ignore[misc]
+            if ticks is None or last_ticks is None or ticks - last_ticks >= STALL_MIN_TICKS:
+                quiet_since = now
+            if ticks is not None:
+                last_ticks = ticks
+            if now - quiet_since >= stall_timeout:
+                stalled = True
+                break
         if ready_to_read(fd):
             try:
                 data = os.read(fd, 4096)
@@ -124,6 +151,10 @@ def read_with_timeout(  # noqa: C901
     if container.poll() is not None:
         msg = f"Subprocess exited unexpectedly.\nCurrent buffer: {buffer.decode()}"
         raise RuntimeError(msg)
+
+    if stalled and not process_done:
+        msg = f"Command used no CPU for {stall_timeout:.0f} seconds.\nCurrent buffer: {buffer.decode()}"
+        raise StalledError(msg, body)
 
     current_time = time.time()
     if not process_done and current_time >= min(end_time, end_time_no_output):

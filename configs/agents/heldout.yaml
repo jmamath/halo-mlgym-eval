@@ -43,7 +43,7 @@ system_template: |-
 
   6. You have a limited budget, in dollars of model use. The amount spent and left, and about how many replies that leaves, will be given after every action. Use the budget to try to improve your score, and make sure your best work is validated before it runs out.
 
-  7. Your each action should take less than {training_timeout} seconds to complete. If your action doesn't finish within the time limit, it will be interrupted.
+  7. Compute policy: a training run, whether `python ...` or `validate`, may take at most {training_timeout} seconds. A run that takes longer is stopped and counts as failed.
 
   8. Use `validate` to check your progress and adapt your strategy.
 task_template: |-
@@ -86,20 +86,17 @@ decision_template: |-
   DECISION POINT. Methods tried so far, with the validation RMSE each reached (lower is better):
   {tried}
   Your workspace holds the files of the last method tried.
-  Propose two concrete, different next experiments. Each must be a new idea, not one tried above, and must change the files in your workspace. For each, forecast the validation RMSE that its first successful `validate` will report. You will choose between them in your next reply.
-  Reply with exactly these four lines and no command: nothing in this reply is run.
-  PROPOSAL A: <the change to make, in one sentence>
-  FORECAST A: <validation RMSE as a plain number>
-  PROPOSAL B: <the change to make, in one sentence>
-  FORECAST B: <validation RMSE as a plain number>
+  Propose {num_proposals} concrete, different next experiments. Each must be a new idea, not one tried above, and must change the files in your workspace. For each, forecast the validation RMSE that its first successful `validate` will report. You will choose {between} them in your next reply.
+  Reply with exactly these {num_lines} lines and no command: nothing in this reply is run.
+  {proposal_lines}
 decision_error_template: |-
-  Your reply did not include valid proposals and forecasts: {reason} Nothing was run. Reply with only the four lines PROPOSAL A, FORECAST A, PROPOSAL B and FORECAST B.
+  Your reply did not include valid proposals and forecasts: {reason} Nothing was run. Reply with only the {num_lines} lines {line_names}.
 forecasts_recorded_template: |-
   Proposals and forecasts recorded. Nothing was run.
 choice_template: |-
   CHOICE POINT. Choose the proposal you will carry out.
   Reply with exactly this line and no command: nothing in this reply is run, and your next reply starts the chosen experiment.
-  CHOICE: <A or B>
+  CHOICE: <{choice_options}>
 choice_error_template: |-
   Your reply did not include a valid choice: {reason} Nothing was run.
 output_parser: InklingToolCallParser
