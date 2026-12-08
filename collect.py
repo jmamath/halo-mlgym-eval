@@ -68,12 +68,21 @@ def discover(root: Path) -> list[Node]:
     return nodes
 
 
+def selection(node: Node) -> dict[str, Any]:
+    """The version the run selected by validation and its reward score (absent on runs before the reward split)."""
+    path = node.path / "versions" / "submission.json"
+    summary = read_json(path) if path.exists() else {}
+    selected = summary.get("selected_version") or {}
+    return {"selected_version": selected.get("version"), "reward": summary.get("reward")}
+
+
 def outcome(node: Node) -> dict[str, Any]:
-    """Best validation RMSE the run retained, its spend and how it ended."""
+    """Best validation RMSE the run retained, the selected version's reward score, its spend and how it ended."""
     if node.parent is not None:
         result = node.meta["result"]
         return {
             "best_validation_rmse": result["best_validation_rmse"],
+            **selection(node),
             "total_cost": result["total_cost"],
             "steps_used": result["steps_used"],
             "exit_status": result["exit_status"],
@@ -82,6 +91,7 @@ def outcome(node: Node) -> dict[str, Any]:
     info = read_json(node.path / "housePriceHeldout.traj").get("info", {})
     return {
         "best_validation_rmse": min(scores) if scores else None,
+        **selection(node),
         "total_cost": info.get("model_stats", {}).get("total_cost"),
         "steps_used": len(read_json(node.path / "housePriceHeldout.traj")["trajectory"]),
         "exit_status": info.get("exit_status"),

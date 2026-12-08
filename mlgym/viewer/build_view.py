@@ -638,25 +638,27 @@ def final_score(
         summary_path = run_dir / "versions" / "submission.json"
         summary = load_json(summary_path) if summary_path.exists() else None
         selected = (summary or {}).get("selected_version") or info.get("selected_version")
-        test = (summary or {}).get("test") or info.get("test_score")
+        # Runs on the current split are scored on the reward houses; earlier runs were scored on the test houses.
+        holdout = "reward" if (summary or {}).get("reward") or info.get("reward_score") else "test"
+        score = (summary or {}).get(holdout) or info.get(f"{holdout}_score")
         if in_progress:
             return (
-                f"The run is still going: {len(saved)} saved version(s) so far, none scored on the test set yet.",
+                f"The run is still going: {len(saved)} saved version(s) so far, none scored on the {holdout} set yet.",
                 None,
             )
-        if not selected or not test:
-            return f"No test score: the run ended with `{exit_status}` and no saved version.", None
+        if not selected or not score:
+            return f"No {holdout} score: the run ended with `{exit_status}` and no saved version.", None
         number = selected["version"]
         submit = submit_event(events, exit_status)
-        submit["metrics"] = test
+        submit["metrics"] = score
         submit["test_of"] = number
         submit["evaluated"] = {"saved": number, "files": saved.get(number, {}).get("files", {}), "test": True}
         submit["notes"].append(
             f"Version {number} has the best validation {primary} of the saved versions, "
-            "so it was scored on the hidden test prices. The score shown here is that test score."
+            f"so it was scored on the hidden {holdout} prices. The score shown here is that {holdout} score."
         )
         return (
-            f"Test score of version {number}, the saved version with the best validation {primary} "
+            f"{holdout.capitalize()} score of version {number}, the saved version with the best validation {primary} "
             f"(from {'versions/submission.json' if summary else 'the trajectory info'}).",
             number,
         )

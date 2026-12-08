@@ -1083,7 +1083,8 @@ class MLGymEnv(gym.Env):
 
     def _submit_best_version(self, info: AgentInfo, action: str) -> tuple[str, float, bool, AgentInfo]:
         """
-        End a held-out episode by scoring the saved version with the best validation RMSE on the test labels.
+        End a held-out episode by scoring the saved version with the best validation RMSE on the reward houses.
+        The final test houses are not scored here: every version keeps its predictions for a later evaluation.
         """
         assert isinstance(self.task, HeldoutCSVSubmissionTasks)
         observation = f"Exited ({action})"
@@ -1092,15 +1093,15 @@ class MLGymEnv(gym.Env):
             info["exit_status"] = f"submission_not_found ({action})"
             return observation, 0, True, info
         best = min(self.versions, key=lambda version: version["validation"]["rmse"])
-        test_metrics = self.task.score_test(best["test_predictions"])
-        self.logger.info(f"Selected version {best['version']}; test score: {test_metrics}")
+        reward_metrics = self.task.score_reward(best["test_predictions"])
+        self.logger.info(f"Selected version {best['version']}; reward score: {reward_metrics}")
         info["exit_status"] = "submitted" if action == "submit" else f"autosubmission ({action})"
         info["submission"] = f"version {best['version']}"
         info["selected_version"] = {k: v for k, v in best.items() if k != "test_predictions"}
-        info["test_score"] = test_metrics
+        info["reward_score"] = reward_metrics
         if self.versions_dir is not None:
             self.versions_dir.mkdir(parents=True, exist_ok=True)
-            summary = {"trigger": action, "selected_version": info["selected_version"], "test": test_metrics}
+            summary = {"trigger": action, "selected_version": info["selected_version"], "reward": reward_metrics}
             (self.versions_dir / "submission.json").write_text(json.dumps(summary, indent=2))
         return observation, 0, True, info
 

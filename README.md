@@ -18,7 +18,7 @@ I am working on evaluating Inkling 2 Mini, but it is possible and encouraged to 
 Adding a new model might require some code changes to MLGym
 I am still working on the harness.
 
-Results so far (RMSE, lower is better):
+Results so far, on the earlier 730 / 365 / 365 split (RMSE, lower is better):
 
 | | Validation | Test |
 |---|---|---|
@@ -27,14 +27,16 @@ Results so far (RMSE, lower is better):
 
 The Inkling run used all 50 steps, saved 36 versions, and cost $0.05 at market token prices. Its best version came at step 46.
 
+On the current split (below), the ridge baseline scores 41,662 on validation.
+
 ## The task and how it is scored
 
-The task is `housePriceHeldout`. The 1460 labelled Kaggle rows are split 730 / 365 / 365 into train, validation and test.
+The task is `housePriceHeldout`. The 1460 labelled Kaggle rows are split 730 / 243 / 243 / 244 into train, validation, reward and test. The 730 training rows are the same as in the earlier 730 / 365 / 365 split; the other 730 are split at random (seed 5, chosen as described in `_generate_split.py`).
 
-- The agent sees `data/train.csv` with prices, and `data/validation.csv` and `data/test.csv` without prices. The validation and test prices stay on the host, outside the agent's container.
+- The agent sees `data/train.csv` with prices, `data/validation.csv` without prices, and `data/test.csv` without prices, which holds the reward and test houses mixed together. All hidden prices stay on the host, outside the agent's container, with the house Ids of each partition in `private/split.json`.
 - `train.py` is the agent's entry point. Run as `python train.py`, it must write `validation_submission.csv` and `submission.csv`.
 - `validate` deletes old prediction files, runs `train.py` with fixed seeds, scores the validation predictions, and saves the workspace as a version.
-- When the run ends, the harness scores the version with the best validation RMSE on the test set. The agent does not choose what to submit.
+- When the run ends, the harness scores the version with the best validation RMSE on the reward houses, which label the DPO pairs. The agent does not choose what to submit. The test houses are not scored during runs; every version keeps its predictions so they can be scored at the final evaluation.
 - The agent's budget is its number of steps. Model calls are priced at Inkling 2 Mini's public rate ($0.06 / $0.24 per million input / output tokens) with a $1 cap per run.
 
 ## Setup
@@ -95,7 +97,7 @@ Each run is in `trajectories/<user>/<run>/`:
 - `versions/vNNN/`: each saved version, with `workspace.tar.gz` (code and predictions) and `meta.json` (validation score and step);
 - `forecasts/decisions.json`: each decision, with its forecast and choice prompts and replies;
 - `forecasts/choices/dNNN.json`: the state right before each choice prompt was sent (the exact messages, the history, the budget used, and which workspace tarball holds the files);
-- `versions/submission.json`: the selected version and its test score.
+- `versions/submission.json`: the selected version and its reward score (its test score on runs from the earlier split).
 
 To check that a version reproduces, restore it in a fresh container and re-score it:
 ```bash
@@ -134,7 +136,7 @@ Then open `trajectories/index.html` in a browser. No server is needed. See `mlgy
 ### Challenges
 Data
 
-- House Prices is a public Kaggle dataset, so candidate models may have seen it in training. Anyone with this repo can also regenerate the test prices.
+- House Prices is a public Kaggle dataset, so candidate models may have seen it in training. Anyone with this repo can also regenerate the hidden prices.
 
 #### Potential post training methods
 LoRA SFT

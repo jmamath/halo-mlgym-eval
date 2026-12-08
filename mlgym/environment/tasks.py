@@ -428,8 +428,10 @@ class HeldoutCSVSubmissionTasks(AbstractMLTask):
     `evaluate` deletes old prediction files and runs the entry point (`python train.py`) with Python's
     and NumPy's global random generators seeded, so the predictions it scores always come from the
     current code and a rerun gives the same result. It scores the validation predictions against
-    `<private_data_path>/validation_answer.csv`. `score_test` scores saved test predictions against
-    `<private_data_path>/answer.csv`. Label files never enter the container, so the agent cannot read them.
+    `<private_data_path>/validation_answer.csv`. The agent's `data/test.csv` holds two hidden partitions,
+    the reward houses (`reward_answer.csv`) and the final test houses (`answer.csv`), so its predictions
+    file must cover both; `score_reward` and `score_test` each score one partition of saved predictions.
+    Label files never enter the container, so the agent cannot read them.
     """
 
     entry_point = "train.py"
@@ -437,19 +439,22 @@ class HeldoutCSVSubmissionTasks(AbstractMLTask):
     test_file = "submission.csv"
     target = "SalePrice"
     train_log = "/tmp/mlgym_train.log"
+    reward_answers = "reward_answer.csv"
+    test_answers = "answer.csv"
+    hidden_answers = (reward_answers, test_answers)
 
     @property
     def command(self) -> str:
         seeding = f"import random, numpy, runpy; random.seed({self.seed}); numpy.random.seed({self.seed}); "
-        return f"PYTHONHASHSEED={self.seed} python -c '{seeding}runpy.run_path(\"{self.entry_point}\", run_name=\"__main__\")'"
+        return f'PYTHONHASHSEED={self.seed} python -c \'{seeding}runpy.run_path("{self.entry_point}", run_name="__main__")\''
 
     def evaluate(self) -> tuple[dict[str, Any], str]:
         self.run_entry_point()
         validation_csv = self.read_workspace_file(self.validation_file)
         test_csv = self.read_workspace_file(self.test_file)
         # Check the test file now, so that every saved version can be scored at submission.
-        self._align(test_csv, "answer.csv", self.test_file)
-        return self._score(validation_csv, "validation_answer.csv", self.validation_file), str(
+        self._align(test_csv, self.hidden_answers, self.test_file)
+        return self._score(validation_csv, ("validation_answer.csv",), self.validation_file), str(
             Path(self.task_workspace) / self.validation_file
         )
 
@@ -467,24 +472,30 @@ class HeldoutCSVSubmissionTasks(AbstractMLTask):
             msg = f"`python {self.entry_point}` failed ({exit_line}). Last lines of its output:\n{log_tail}"
             raise TrainingRunError(msg)
 
+    def score_reward(self, test_csv: str) -> dict[str, float]:
+        return self._score(test_csv, self.hidden_answers, self.test_file, self.reward_answers)
+
     def score_test(self, test_csv: str) -> dict[str, float]:
-        return self._score(test_csv, "answer.csv", self.test_file)
+        return self._score(test_csv, self.hidden_answers, self.test_file, self.test_answers)
 
     def read_workspace_file(self, name: str) -> str:
         path = Path(self.task_workspace) / name
         if self._communicate(f"test -f {path} && echo found || echo missing").strip() != "found":
-            msg = f"{name} not found. Your code must write {self.validation_file} and {self.test_file} in the workspace."
+            msg = (
+                f"{name} not found. Your code must write {self.validation_file} and {self.test_file} in the workspace."
+            )
             raise SubmissionNotFoundError(msg)
         return self._communicate(f"cat {path}")
 
-    def _labels(self, answer_name: str) -> pd.DataFrame:
+    def _labels(self, answer_names: tuple[str, ...]) -> pd.DataFrame:
         if self.args.private_data_path is None:
             msg = "HeldoutCSVSubmissionTasks needs private_data_path in the task config."
             raise ValueError(msg)
-        return pd.read_csv(REPO_ROOT / self.args.private_data_path / answer_name)
+        return pd.concat([pd.read_csv(REPO_ROOT / self.args.private_data_path / name) for name in answer_names])
 
-    def _align(self, csv_text: str, answer_name: str, file_name: str) -> tuple[np.ndarray, np.ndarray]:
-        labels = self._labels(answer_name)
+    def _align(self, csv_text: str, answer_names: tuple[str, ...], file_name: str) -> pd.DataFrame:
+        """Labels and predictions by Id, once the file has one finite prediction for each labelled Id."""
+        labels = self._labels(answer_names)
         try:
             predictions = pd.read_csv(io.StringIO(csv_text))
         except Exception as e:
@@ -500,10 +511,17 @@ class HeldoutCSVSubmissionTasks(AbstractMLTask):
         if predictions["Id"].duplicated().any() or len(predictions) != len(labels) or not np.isfinite(y_pred).all():
             msg = f"{file_name} must have exactly one finite numeric prediction for each of the {len(labels)} Ids."
             raise EvaluationFormatError(msg)
-        return merged[f"{self.target}_true"].to_numpy(dtype=float), y_pred
+        return merged
 
-    def _score(self, csv_text: str, answer_name: str, file_name: str) -> dict[str, float]:
-        y_true, y_pred = self._align(csv_text, answer_name, file_name)
+    def _score(
+        self, csv_text: str, answer_names: tuple[str, ...], file_name: str, part: str | None = None
+    ) -> dict[str, float]:
+        """Score a predictions file covering `answer_names`, on all of them or only on the `part` answers."""
+        merged = self._align(csv_text, answer_names, file_name)
+        if part is not None:
+            merged = merged[merged["Id"].isin(self._labels((part,))["Id"])]
+        y_true = merged[f"{self.target}_true"].to_numpy(dtype=float)
+        y_pred = merged[f"{self.target}_pred"].to_numpy(dtype=float)
         residual = np.sum((y_true - y_pred) ** 2)
         return {
             "rmse": float(np.sqrt(residual / len(y_true))),
