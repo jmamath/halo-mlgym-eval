@@ -17,7 +17,7 @@ description: |-
 dataset_configs:
 - datasets/housePriceHeldout.yaml
 task_entrypoint: HeldoutCSVSubmissionTasks
-training_timeout: 180
+training_timeout: 480
 use_generic_conda: true
 starter_code:
 - data/housePriceHeldout/train.py

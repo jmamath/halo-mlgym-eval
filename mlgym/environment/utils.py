@@ -345,6 +345,7 @@ def get_container(
     devices: list[str],
     persistent: bool = False,
     container_mounts: list[str] | None = None,
+    cpuset: str | None = None,
 ) -> tuple[subprocess.Popen, set]:
     """
     Get a container instance with specified configuration.
@@ -359,6 +360,7 @@ def get_container(
         devices: List of devices (e.g., GPUs) to make available
         persistent: Whether container should persist between runs
         container_mounts: List of host paths to mount in container
+        cpuset: CPUs the container may use (`--cpuset-cpus`), or None for all
 
     Returns:
         tuple[subprocess.Popen, set]: Tuple containing:
@@ -379,11 +381,21 @@ def get_container(
         raise RuntimeError(msg)
     if persistent:
         return _get_persistent_container(
-            container_name, image_name, container_type, container_mounts=container_mounts, devices=devices
+            container_name,
+            image_name,
+            container_type,
+            container_mounts=container_mounts,
+            devices=devices,
+            cpuset=cpuset,
         )
     else:
         return _get_non_persistent_container(
-            container_name, image_name, container_type, container_mounts=container_mounts, devices=devices
+            container_name,
+            image_name,
+            container_type,
+            container_mounts=container_mounts,
+            devices=devices,
+            cpuset=cpuset,
         )
 
 
@@ -478,7 +490,12 @@ def _get_container_mounts_list(container_mounts: list[str]) -> list[docker.types
 
 
 def _get_non_persistent_container(
-    container_name: str, image_name: str, container_type: str, container_mounts: list[str], devices: list[str]
+    container_name: str,
+    image_name: str,
+    container_type: str,
+    container_mounts: list[str],
+    devices: list[str],
+    cpuset: str | None = None,
 ) -> tuple[subprocess.Popen, set]:
     """
     Create non-persistent container.
@@ -504,6 +521,7 @@ def _get_non_persistent_container(
             "run",
             "-i",
             "--rm",
+            *(["--cpuset-cpus", cpuset] if cpuset else []),
             "--network",
             "host",
             *[item for mount in container_mounts for item in ("-v", f"{Path(mount).absolute()}:/{Path(mount).name}")],
@@ -520,6 +538,7 @@ def _get_non_persistent_container(
             "run",
             "-i",
             "--rm",
+            *(["--cpuset-cpus", cpuset] if cpuset else []),
             "--network",
             "host",
             "--gpus",
@@ -559,6 +578,7 @@ def _get_persistent_container(  # noqa: C901
     container_mounts: list[str],
     devices: list[str],
     persistent: bool = False,
+    cpuset: str | None = None,
 ) -> tuple[subprocess.Popen, set]:
     """
     Create or retrieve persistent container.
@@ -608,6 +628,7 @@ def _get_persistent_container(  # noqa: C901
             detach=True,
             auto_remove=not persistent,
             mounts=initialized_mounts,
+            cpuset_cpus=cpuset,
         )
         container_obj.start()
     startup_cmd = [

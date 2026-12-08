@@ -133,6 +133,8 @@ class EnvironmentArguments(FlattenedAccess, FrozenSerializable):
     # * CURRENTLY NOT USED
     # Container mounts = addiitonal folders to mount into the environment (useful for caching)
     container_mounts: list[str] = field(default_factory=list)
+    # CPUs the container may use, as for `docker run --cpuset-cpus` (e.g. "0-1"); None means all
+    container_cpuset: str | None = None
     # Path to the bash aliases file to source in the container
     aliases_file: str | None = None
 
@@ -223,6 +225,7 @@ class MLGymEnv(gym.Env):
         self.logger = get_logger("MLGymEnv")
         self.persistent = args.container_name is not None
         self.container_mounts = args.container_mounts
+        self.container_cpuset = args.container_cpuset
         self.returncode: None | int = None
         self.devices: list[str] = devices
 
@@ -1155,6 +1158,7 @@ class MLGymEnv(gym.Env):
             persistent=self.persistent,
             container_mounts=self.container_mounts,
             devices=self.devices,
+            cpuset=self.container_cpuset,
         )
         try:
             client = docker.from_env(timeout=600)

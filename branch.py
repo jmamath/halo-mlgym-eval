@@ -114,6 +114,7 @@ def main() -> int:
     parser.add_argument("--model_name", help="override the model, e.g. replay for a scripted test")
     parser.add_argument("--replay_path", help="replay file, with --model_name replay")
     parser.add_argument("--max_new_steps", type=int, help="stop after this many steps, without final scoring")
+    parser.add_argument("--cpuset", help="CPUs the container may use, e.g. 0-1; defaults to the run's setting")
     args = parser.parse_args()
     load_environment_variables()
 
@@ -139,6 +140,8 @@ def main() -> int:
     for key in ("host_url", "model_name", "replay_path"):
         if getattr(args, key):
             model[key] = getattr(args, key)
+    if args.cpuset:
+        run_args["environment"]["container_cpuset"] = args.cpuset
 
     started = datetime.datetime.now()
     name = f"d{args.decision:03d}-{choice}" + ("-check" if args.max_new_steps else "")

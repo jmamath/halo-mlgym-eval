@@ -9,8 +9,8 @@ outcome is known.
 
 Each fork runs `branch.py` with greedy's choice, so its original choice keeps the run's recorded continuation.
 Every completed branch is read like a full run: its own later disagreements become forks too. Up to `--parallel`
-branches run at once, each in its own container, all against one model server. A new fork starts as soon as a
-slot is free.
+branches run at once, each in its own container pinned to `--cores` CPUs of its own (slot i gets CPUs
+i*cores to i*cores+cores-1), all against one model server. A new fork starts as soon as a slot is free.
 
     python collect.py <root run> --host_url https://<job>--8000.hf.jobs/v1 --parallel 4 --target 10
     python collect.py <root run> --dry_run      # list the tree and the forks without running anything
@@ -223,7 +223,7 @@ def write_index(root: Path, rows: list[dict[str, Any]], min_cost: float, min_ste
     return counts
 
 
-def run_branch(row: dict[str, Any], extra: list[str], log_dir: Path) -> int:
+def run_branch(row: dict[str, Any], extra: list[str], log_dir: Path, cpuset: str | None) -> int:
     name = f"{row['run'].name}__d{row['decision']:03d}-{row['alternate_choice']}"
     command = [
         sys.executable,
@@ -234,6 +234,7 @@ def run_branch(row: dict[str, Any], extra: list[str], log_dir: Path) -> int:
         "--choice",
         row["alternate_choice"],
         *extra,
+        *(["--cpuset", cpuset] if cpuset else []),
     ]
     with (log_dir / f"{name}.out").open("w") as log:
         return subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=False).returncode
@@ -246,6 +247,8 @@ def main() -> int:
     parser.add_argument("--model_name", help="override the model, e.g. replay for a scripted test")
     parser.add_argument("--replay_path", help="replay file, with --model_name replay")
     parser.add_argument("--parallel", type=int, default=4, help="branches running at once")
+    parser.add_argument("--cores", type=int, default=2, help="CPUs pinned to each branch's container; 0: no pinning")
+    parser.add_argument("--first_cpu", type=int, default=0, help="first CPU of slot 0")
     parser.add_argument("--target", type=int, default=10, help="stop starting forks once this many are done or running")
     parser.add_argument("--max_depth", type=int, help="fork only runs at most this deep (root is 0)")
     parser.add_argument("--min_cost_left", type=float, help="default: median spend of a scored root decision")
@@ -269,7 +272,12 @@ def main() -> int:
             rows = [r for r in rows if r["node"].depth <= args.max_depth]
         return sorted(rows, key=lambda r: (r["node"].depth, r["step"], str(r["run"])))
 
+    slots = [
+        f"{args.first_cpu + i * args.cores}-{args.first_cpu + (i + 1) * args.cores - 1}" if args.cores else None
+        for i in range(args.parallel)
+    ]
     running: dict[Future[int], dict[str, Any]] = {}
+    slot_of: dict[Future[int], str | None] = {}
     attempted: set[tuple[Path, int]] = set()
     with ThreadPoolExecutor(max_workers=args.parallel) as pool:
         while True:
@@ -289,16 +297,21 @@ def main() -> int:
             started = counts.get("done", 0) + len(running)
             for row in todo(rows)[: max(0, min(args.parallel - len(running), args.target - started))]:
                 print(
-                    f"  start {row['run'].relative_to(root.parent)} d{row['decision']:03d}-{row['alternate_choice']}",
+                    f"  start {row['run'].relative_to(root.parent)} d{row['decision']:03d}-{row['alternate_choice']}"
+                    f" on cpus {slots[0]}",
                     flush=True,
                 )
                 attempted.add((row["run"], row["decision"]))
-                running[pool.submit(run_branch, row, extra, log_dir)] = row
+                cpuset = slots.pop(0)
+                future = pool.submit(run_branch, row, extra, log_dir, cpuset)
+                running[future] = row
+                slot_of[future] = cpuset
             if not running:
                 return 0
             finished, _ = wait(running, return_when=FIRST_COMPLETED)
             for future in finished:
                 row = running.pop(future)
+                slots.append(slot_of.pop(future))
                 print(
                     f"  end {row['run'].relative_to(root.parent)} d{row['decision']:03d}-{row['alternate_choice']} "
                     f"exit {future.result()}",
