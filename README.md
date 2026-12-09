@@ -104,6 +104,23 @@ To check that a version reproduces, restore it in a fresh container and re-score
 python restore.py trajectories/<user>/<run>/versions/v002
 ```
 
+#### How to build DPO pairs ?
+
+1. Grow a tree of forks from a finished run. At each choice where the model and greedy (lowest forecast) disagree, `collect.py` replays greedy's choice from the saved checkpoint with the same remaining budget. Both runs end by scoring their validation-selected version on the reward houses.
+   ```bash
+   python collect.py trajectories/<user>/<run> --host_url https://<job_id>--8000.hf.jobs/v1 --parallel 4 --target 10
+   ```
+2. Export the finished forks as Halo DPO pairs. The choice whose model scored better on the reward houses is `chosen`; reward ties and near ties (a gap under 25 RMSE, `--min_gap`) are left out. A prompt longer than 8,192 tokens with its reply is replaced by a compact one (`compact.py`: system prompt, task, a short summary, the decision prompt, the proposals and the choice prompt). The length check needs a local copy of the model's tokenizer.
+   ```bash
+   python export.py trajectories/<user>/<run> [...] --tokenizer <tokenizer dir> --out <dir>
+   ```
+   `<dir>/pairs.jsonl` is the file for Halo's DPO `dataset` setting. Each pair also carries `reasoning_effort: "low"`, the effort MLGym requests, which Halo renders through `reasoning_effort_field`. `audit.jsonl` lists, line for line, where each pair comes from, with both outcomes and the original prompt. `excluded.jsonl` lists the forks left out.
+3. Train a LoRA adapter with Halo's DPO script, then convert it for vLLM. Halo saves the adapter under the model's module names, while vLLM reads the checkpoint's; Halo's own exporter refuses Inkling 2 Mini, so `convert_adapter.py` renames the attention adapters and folds the LoRA scaling into B.
+   ```bash
+   python convert_adapter.py <halo run>/checkpoint-<step> <adapter dir>/inkling-2-mini-dpo
+   ```
+   Serve it beside the base by adding `--max-lora-rank 16 --lora-modules inkling-2-mini-dpo=<adapter dir>/inkling-2-mini-dpo` to the `vllm serve` command (on HF Jobs, mount the folder with `-v <adapter dir>:/adapters:ro`), and run MLGym with `--model litellm:hosted_vllm/inkling-2-mini-dpo`. A name containing `inkling-2-mini` gets the base model's price and request settings.
+
 #### How to add a model ?
 
 Usually four places:
