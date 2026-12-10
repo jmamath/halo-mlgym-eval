@@ -44,6 +44,8 @@ class ModelArguments(FrozenSerializable):
     temperature: float = 1.0
     # Sampling top_p
     top_p: float = 1.0
+    # Sampling seed sent with every request (vLLM samples each request from it); None sends no seed
+    sampling_seed: int | None = None
     # Path to replay file when using the replay model
     replay_path: str | None = None
     # api base url

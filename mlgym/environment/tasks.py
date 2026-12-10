@@ -428,9 +428,9 @@ class HeldoutCSVSubmissionTasks(AbstractMLTask):
     `evaluate` deletes old prediction files and runs the entry point (`python train.py`) with Python's
     and NumPy's global random generators seeded, so the predictions it scores always come from the
     current code and a rerun gives the same result. It scores the validation predictions against
-    `<private_data_path>/validation_answer.csv`. The agent's `data/test.csv` holds two hidden partitions,
-    the reward houses (`reward_answer.csv`) and the final test houses (`answer.csv`), so its predictions
-    file must cover both; `score_reward` and `score_test` each score one partition of saved predictions.
+    `<private_data_path>/validation_answer.csv`. The agent's `data/test.csv` holds the final test houses
+    (`answer.csv`) and, on the JM-58 split, also the reward houses (`reward_answer.csv`); its predictions file
+    must cover all of them. `score_reward` and `score_test` each score one partition of saved predictions.
     Label files never enter the container, so the agent cannot read them.
     """
 
@@ -441,7 +441,17 @@ class HeldoutCSVSubmissionTasks(AbstractMLTask):
     train_log = "/tmp/mlgym_train.log"
     reward_answers = "reward_answer.csv"
     test_answers = "answer.csv"
-    hidden_answers = (reward_answers, test_answers)
+
+    @property
+    def has_reward(self) -> bool:
+        return (
+            self.args.private_data_path is not None
+            and (REPO_ROOT / self.args.private_data_path / self.reward_answers).exists()
+        )
+
+    @property
+    def hidden_answers(self) -> tuple[str, ...]:
+        return (self.reward_answers, self.test_answers) if self.has_reward else (self.test_answers,)
 
     @property
     def command(self) -> str:

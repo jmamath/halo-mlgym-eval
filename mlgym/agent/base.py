@@ -42,10 +42,13 @@ from mlgym.utils.config import convert_paths_to_abspath
 from mlgym.utils.log import get_logger, logging
 
 FORMAT_ERROR_ACTION = "format_error"
-# The two replies at a decision point, proposals with forecasts and then the choice; each costs a step and runs nothing.
+# The replies at a decision point: proposals with forecasts and then the choice, or with a forecast template,
+# proposals, forecasts and choice; each costs a step and runs nothing.
+PROPOSALS_ACTION = "proposals"
 FORECAST_ACTION = "forecast"
 CHOICE_ACTION = "choice"
-NO_RUN_ACTIONS = (FORMAT_ERROR_ACTION, FORECAST_ACTION, CHOICE_ACTION)
+DECISION_ACTIONS = (PROPOSALS_ACTION, FORECAST_ACTION, CHOICE_ACTION)
+NO_RUN_ACTIONS = (FORMAT_ERROR_ACTION, *DECISION_ACTIONS)
 # Replies averaged for the "replies left" estimate; it matches the five observations the model sees.
 RECENT_REPLIES = 5
 # Shown in place of a malformed reply, so that the model does not copy it in later replies.
@@ -79,6 +82,14 @@ class AgentConfig(FlattenedAccess, FrozenSerializable):
     decision_error_template: str = "Your reply did not include valid proposals and forecasts: {reason} Nothing was run."
     # shown after a valid forecast reply, before the choice prompt
     forecasts_recorded_template: str = "Proposals and forecasts recorded. Nothing was run."
+    # JM-62 decision points: when set, the decision template asks for proposals only, and this template asks for
+    # the forecasts in a side call (the history plus this prompt) whose prompt and reply stay out of the history;
+    # the choice template gets the parsed forecasts as {forecasts}
+    forecast_template: str | None = None
+    # shown instead of the format error when a forecasts-only reply has no valid forecasts
+    forecast_error_template: str = "Your reply did not include valid forecasts: {reason} Nothing was run."
+    # shown after a valid proposals-only reply, before the forecast prompt
+    proposals_recorded_template: str = "Proposals recorded. Nothing was run."
     # appended to the prompt after a valid forecast reply: asks for the choice only
     choice_template: str = (
         "Choose the proposal you will carry out. Reply with only this line:\nCHOICE: <{choice_options}>"
@@ -406,6 +417,8 @@ class BaseAgent:
             self.config.choice_error_template,
             env.task.args.baseline_scores[0]["rmse"],
             self._args.num_proposals,
+            self.config.forecast_template,
+            self.config.forecast_error_template,
         )
         if forecast_dir is not None:
             try:
@@ -483,7 +496,15 @@ class BaseAgent:
                 - output: Raw model output
         """
 
+        side_call = self.forecasts is not None and self.forecasts.side_call
+        history_length = len(self._history)
         thought, action, output = self.forward_with_error_check(observation, state)
+        if side_call:
+            # JM-62 forecast side call: its prompt and reply stay out of the history; only the parsed forecasts
+            # reach the next prompt, in the choice message.
+            del self._history[history_length:]
+            self.logger.log(self._default_logging_level, f"🔮 FORECAST SIDE CALL ({self.name})\n{output}")
+            return thought, action, output
 
         self._append_history(
             {
@@ -746,6 +767,9 @@ class BaseAgent:
             self.logger.warning(f"NO VALID {str(phase).upper()} REPLY ({self.name})\n{error}")
             self._no_run_observation = error
             return output, FORMAT_ERROR_ACTION, output
+        if phase == "propose":
+            self._no_run_observation = self.config.proposals_recorded_template
+            return output, PROPOSALS_ACTION, output
         if phase == "forecast":
             self._no_run_observation = self.config.forecasts_recorded_template
             return output, FORECAST_ACTION, output
@@ -957,7 +981,7 @@ class BaseAgent:
                 observation=observation,
                 spend=stats_delta(stats_before, self.model.stats.to_dict()),
                 format_error=action == FORMAT_ERROR_ACTION,
-                reply=action if action in (FORECAST_ACTION, CHOICE_ACTION) else None,
+                reply=action if action in DECISION_ACTIONS else None,
                 ran=action not in NO_RUN_ACTIONS
                 and not action.startswith("exit")
                 and self._env.current_step <= self._env.max_steps,
@@ -982,8 +1006,17 @@ class BaseAgent:
         self.info["model_stats"] = model_stats.to_dict()
         return observation, done
 
-    def _run_loop(self, observation: str | None, start_stats: dict[str, Any], max_new_steps: int | None = None) -> None:
-        """Run steps until the run ends, or until `max_new_steps` steps have run (then without final scoring)."""
+    def _run_loop(
+        self,
+        observation: str | None,
+        start_stats: dict[str, Any],
+        max_new_steps: int | None = None,
+        stop_at_score: bool = False,
+    ) -> None:
+        """
+        Run steps until the run ends, or until `max_new_steps` steps have run, or with `stop_at_score` until the
+        first decision closes with a score (both without final scoring).
+        """
         done = False
         new_steps = 0
         while not done:
@@ -998,7 +1031,9 @@ class BaseAgent:
             self.save_trajectory()
             if done:
                 self.save_results()
-            elif max_new_steps is not None and new_steps >= max_new_steps:
+            elif (max_new_steps is not None and new_steps >= max_new_steps) or (
+                stop_at_score and self.forecasts is not None and self.forecasts.records
+            ):
                 break
         if self.forecasts is not None:
             self.forecasts.write({"spend_check": self.forecasts.reconcile(self.model.stats.to_dict(), start_stats)})
@@ -1012,6 +1047,7 @@ class BaseAgent:
         spend: dict[str, Any],
         traj_dir: Path | None = None,
         max_new_steps: int | None = None,
+        stop_at_score: bool = False,
     ) -> dict[str, Any]:
         """
         Continue a run from a choice checkpoint (`forecasts/choices/dNNN.json`) in an environment whose workspace,
@@ -1047,7 +1083,7 @@ class BaseAgent:
         start_stats = self.model.stats.to_dict()
         self._injected_reply = (reply, spend)
 
-        self._run_loop(observation, start_stats, max_new_steps)
+        self._run_loop(observation, start_stats, max_new_steps, stop_at_score)
         rebuilt = self._history[len(checkpoint["history"]) - 1]
         return {
             "choice_prompt_matches": rebuilt["role"] == "user" and rebuilt["content"] == saved_prompt["content"],

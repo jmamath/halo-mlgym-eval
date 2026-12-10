@@ -6,6 +6,10 @@ or 8) and a forecast of the validation RMSE each would reach, then, asked again,
 of its own and runs nothing; the reply after the choice starts the chosen proposal. A reply without valid
 proposals and forecasts, or without a valid choice, is a format error and costs a step.
 
+With a forecast template (JM-62), a decision point has three calls instead: the proposals alone ("propose"
+phase), then the forecasts alone ("forecast" phase), then the choice. The forecast call is a side call: its prompt
+and reply stay out of the history, and the choice message shows the parsed forecasts. Each call costs a step.
+
 The agent state is saved right before each choice prompt is sent, so a run can later branch at the choice.
 
 A decision stays open until its first successful validation (a scored outcome) or the end of the run
@@ -57,6 +61,11 @@ def template_fields(num_proposals: int) -> dict[str, str]:
         ),
         "line_names": join_or(line_names, "and"),
         "choice_options": join_or(list(ids), "or"),
+        "num_reply_lines": NUMBER_WORDS[num_proposals],
+        "proposal_only_lines": "\n".join(f"PROPOSAL {p}: <the change to make, in one sentence>" for p in ids),
+        "forecast_lines": "\n".join(f"FORECAST {p}: <validation RMSE as a plain number>" for p in ids),
+        "proposal_names": join_or([f"PROPOSAL {p}" for p in ids], "and"),
+        "forecast_names": join_or([f"FORECAST {p}" for p in ids], "and"),
     }
 
 
@@ -101,6 +110,55 @@ def parse_forecasts(text: str, num_proposals: int = 2) -> list[dict[str, Any]]:
     return proposals
 
 
+def read_lines(text: str, ids: str, kind: str) -> dict[str, str]:
+    """The `kind` (PROPOSAL or FORECAST) lines of a reply by proposal id; raise FormatError if any is missing."""
+    fields: dict[str, str] = {}
+    for found, proposal, value in decision_line(ids).findall(text):
+        if found.upper() != kind:
+            continue
+        if proposal.upper() in fields:
+            msg = f"{kind} {proposal.upper()} appears more than once."
+            raise FormatError(msg)
+        fields[proposal.upper()] = value
+    missing = [f"{kind} {p}" for p in ids if p not in fields]
+    if missing:
+        msg = f"Missing line(s): {', '.join(missing)}."
+        raise FormatError(msg)
+    if choice_line(ids).search(text):
+        msg = "Do not choose yet: leave out the CHOICE line."
+        raise FormatError(msg)
+    return fields
+
+
+def parse_number(value: str, proposal: str) -> float:
+    number = NUMBER.search(value)
+    if number is None:
+        msg = f"FORECAST {proposal} is not a number."
+        raise FormatError(msg)
+    forecast = float(number.group(1).replace(",", "")) * (1000 if number.group(2) else 1)
+    if forecast <= 0:
+        msg = f"FORECAST {proposal} must be a positive RMSE."
+        raise FormatError(msg)
+    return forecast
+
+
+def parse_proposals(text: str, num_proposals: int) -> list[dict[str, Any]]:
+    """Read the PROPOSAL lines of a proposals-only reply; FORECAST lines are not allowed yet."""
+    ids = proposal_ids(num_proposals)
+    if any(kind.upper() == "FORECAST" for kind, _, _ in decision_line(ids).findall(text)):
+        msg = "Do not forecast yet: give only the PROPOSAL lines."
+        raise FormatError(msg)
+    fields = read_lines(text, ids, "PROPOSAL")
+    return [{"id": p, "text": fields[p]} for p in ids]
+
+
+def parse_forecast_only(text: str, proposals: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Read the FORECAST lines of a forecasts-only reply and attach them to the recorded proposals."""
+    ids = "".join(p["id"] for p in proposals)
+    fields = read_lines(text, ids, "FORECAST")
+    return [{**p, "forecast_rmse": parse_number(fields[p["id"]], p["id"])} for p in proposals]
+
+
 def parse_choice(text: str, num_proposals: int = 2) -> str:
     """Read the CHOICE line of a choice reply; raise FormatError unless there is exactly one."""
     ids = proposal_ids(num_proposals)
@@ -135,8 +193,13 @@ class ForecastLog:
         choice_error_template: str,
         baseline_rmse: float,
         num_proposals: int = 2,
+        forecast_template: str | None = None,
+        forecast_error_template: str | None = None,
     ) -> None:
         self.directory = directory
+        self.separate_forecast = forecast_template is not None
+        self.forecast_template = forecast_template
+        self.forecast_error_template = forecast_error_template or error_template
         self.num_proposals = num_proposals
         self.fields = template_fields(num_proposals)
         self.template = template
@@ -144,8 +207,10 @@ class ForecastLog:
         self.choice_template = choice_template
         self.choice_error_template = choice_error_template
         self.incumbent: dict[str, Any] = {"rmse": baseline_rmse, "source": "baseline train.py"}
-        # "forecast" while waiting for proposals and forecasts, "choice" while waiting for the choice, None otherwise
-        self.phase: str | None = "forecast"
+        # "propose" while waiting for proposals (three-reply mode only), "forecast" while waiting for forecasts
+        # (with the proposals in two-reply mode), "choice" while waiting for the choice, None otherwise
+        self.phase: str | None = self.first_phase
+        self.proposals: dict[str, Any] | None = None
         self.records: list[dict[str, Any]] = []
         self.open: dict[str, Any] | None = None
         self.waiting_steps: list[dict[str, Any]] = []
@@ -155,6 +220,19 @@ class ForecastLog:
         self.start_version: int | None = None
         self.tried: dict[str, int] = {"the starter train.py": round(baseline_rmse)}
         self.first_decision = 1
+
+    @property
+    def side_call(self) -> bool:
+        """Whether the next model call is the forecast side call."""
+        return self.separate_forecast and self.phase == "forecast"
+
+    def forecast_summary(self) -> str:
+        assert self.forecast is not None
+        return "\n".join(f"  {p['id']}: {p['forecast_rmse']:,.0f}" for p in self.forecast["proposals"])
+
+    @property
+    def first_phase(self) -> str:
+        return "propose" if self.separate_forecast else "forecast"
 
     @property
     def pending(self) -> bool:
@@ -173,30 +251,45 @@ class ForecastLog:
         self.tried = dict(state["tried"])
         self.phase = state["phase"]
         self.start_version = state["start_version"]
-        self.forecast = None if state["forecast"] is None else {**state["forecast"], "prompt": forecast_prompt}
+        # the side call's prompt is not in the checkpoint's messages; the source run's decision record has it
+        prompt = None if self.separate_forecast else forecast_prompt
+        self.forecast = None if state["forecast"] is None else {**state["forecast"], "prompt": prompt}
         self.first_decision = decision
         self.records = []
         self.open = None
         self.waiting_steps = []
         self.parsed = None
+        self.proposals = None
 
     def prompt_suffix(self) -> str | None:
-        if self.phase == "forecast":
+        if self.phase == "propose" or (self.phase == "forecast" and not self.separate_forecast):
             return self.template.format(tried=json.dumps(self.tried, indent=2), **self.fields)
+        if self.phase == "forecast":
+            assert self.forecast_template is not None
+            return self.forecast_template.format(**self.fields)
         if self.phase == "choice":
-            return self.choice_template.format(**self.fields)
+            forecasts = self.forecast_summary() if self.forecast is not None else ""
+            return self.choice_template.format(forecasts=forecasts, **self.fields)
         return None
 
     def read_reply(self, text: str, prompt: list[dict[str, str]]) -> str | None:
         """Parse a reply at a decision point. Return the format error to show the model, or None."""
         self.parsed = None
         try:
-            if self.phase == "forecast":
+            if self.phase == "propose":
+                self.parsed = parse_proposals(text, self.num_proposals)
+            elif self.phase == "forecast" and self.separate_forecast:
+                assert self.proposals is not None
+                self.parsed = parse_forecast_only(text, self.proposals["proposals"])
+            elif self.phase == "forecast":
                 self.parsed = parse_forecasts(text, self.num_proposals)
             else:
                 self.parsed = parse_choice(text, self.num_proposals)
         except FormatError as e:
-            template = self.error_template if self.phase == "forecast" else self.choice_error_template
+            template = {
+                "propose": self.error_template,
+                "forecast": self.forecast_error_template if self.separate_forecast else self.error_template,
+            }.get(str(self.phase), self.choice_error_template)
             return template.format(reason=e.args[0], **self.fields)
         self.prompt = prompt
         return None
@@ -214,8 +307,16 @@ class ForecastLog:
             "phase": self.phase,
             "start_version": self.start_version,
             "decisions": len(self.records),
-            "forecast": None if self.forecast is None else {k: v for k, v in self.forecast.items() if k != "prompt"},
+            "forecast": None if self.forecast is None else self._without_prompts(self.forecast),
         }
+
+    @staticmethod
+    def _without_prompts(forecast: dict[str, Any]) -> dict[str, Any]:
+        """The forecast record without its prompts, which the checkpoint stores once as messages."""
+        out = {k: v for k, v in forecast.items() if k != "prompt"}
+        if "proposal_reply" in out:
+            out["proposal_reply"] = {k: v for k, v in out["proposal_reply"].items() if k != "prompt"}
+        return out
 
     def record_step(
         self,
@@ -235,15 +336,8 @@ class ForecastLog:
     ) -> None:
         """Charge one step to its decision and close the decision when its outcome is known."""
         entry: dict[str, Any] = {"step": step, "action": action, "spend": spend}
-        if reply == "forecast" and self.phase == "forecast" and self.parsed is not None:
-            entry["kind"] = "forecast"
-            self.forecast = {"step": step, "prompt": self.prompt, "response": response, "proposals": self.parsed}
-            self.waiting_steps.append(entry)
-            self.parsed = None
-            self.phase = "choice"
-        elif reply == "choice" and self.phase == "choice" and self.parsed is not None:
-            entry["kind"] = "choice"
-            self._open_decision(step, response, entry)
+        if self._record_decision_reply(reply, step, response, entry):
+            pass
         elif self.open is None:
             entry["kind"] = "decision_format_error" if format_error else "not_run"
             self.waiting_steps.append(entry)
@@ -264,6 +358,29 @@ class ForecastLog:
             self.finish(exit_status or action, diff)
         self.write()
 
+    def _record_decision_reply(self, reply: str | None, step: int, response: str, entry: dict[str, Any]) -> bool:
+        """Record a valid proposals, forecast or choice reply and move to the next phase; False for any other step."""
+        if self.parsed is None or reply != {"propose": "proposals"}.get(str(self.phase), self.phase):
+            return False
+        if reply == "choice":
+            entry["kind"] = "choice"
+            self._open_decision(step, response, entry)
+            return True
+        entry["kind"] = reply
+        record = {"step": step, "prompt": self.prompt, "response": response, "proposals": self.parsed}
+        if reply == "proposals":
+            self.proposals = record
+            self.phase = "forecast"
+        else:
+            self.forecast = record
+            if self.proposals is not None:
+                self.forecast["proposal_reply"] = {k: v for k, v in self.proposals.items() if k != "proposals"}
+                self.proposals = None
+            self.phase = "choice"
+        self.waiting_steps.append(entry)
+        self.parsed = None
+        return True
+
     def _open_decision(self, step: int, response: str, entry: dict[str, Any]) -> None:
         assert self.forecast is not None
         self.open = {
@@ -278,6 +395,15 @@ class ForecastLog:
             "choice_response": response,
             "choice": self.parsed,
             "choice_state": f"forecasts/choices/d{self.next_decision:03d}.json",
+            **(
+                {
+                    "proposal_step": self.forecast["proposal_reply"]["step"],
+                    "proposal_prompt": self.forecast["proposal_reply"].get("prompt"),
+                    "proposal_response": self.forecast["proposal_reply"]["response"],
+                }
+                if "proposal_reply" in self.forecast
+                else {}
+            ),
             "steps": [*self.waiting_steps, entry],
             "commands": [],
             "retries": [],
@@ -315,7 +441,7 @@ class ForecastLog:
         if rmse < self.incumbent["rmse"]:
             self.incumbent = {"rmse": rmse, "source": f"version {version['version']}"}
         self.start_version = version["version"]
-        self.phase = "forecast"
+        self.phase = self.first_phase
 
     def finish(self, reason: str, diff: str | None = None) -> None:
         """End of run: an open decision gets a no-score outcome; steps waiting for a decision are kept apart."""

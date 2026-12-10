@@ -11,6 +11,7 @@ like a full run.
 
     python branch.py <run> --decision 1 --choice C --host_url https://<job>--8000.hf.jobs/v1
     python branch.py <run> --decision 1 --choice A --max_new_steps 2 ...   # replay the recorded choice briefly
+    python branch.py <run> --decision 1 --choice B --stop_at_score --max_new_steps 15 ...   # JM-62 outcome replay
 
 After the run, the branch's steps are compared with the original run for as long as they agree, which checks
 the handoff when the recorded choice is replayed.
@@ -114,6 +115,9 @@ def main() -> int:
     parser.add_argument("--model_name", help="override the model, e.g. replay for a scripted test")
     parser.add_argument("--replay_path", help="replay file, with --model_name replay")
     parser.add_argument("--max_new_steps", type=int, help="stop after this many steps, without final scoring")
+    parser.add_argument(
+        "--stop_at_score", action="store_true", help="stop at the first successful validation, without final scoring"
+    )
     parser.add_argument("--cpuset", help="CPUs the container may use, e.g. 0-1; defaults to the run's setting")
     args = parser.parse_args()
     load_environment_variables()
@@ -144,7 +148,9 @@ def main() -> int:
         run_args["environment"]["container_cpuset"] = args.cpuset
 
     started = datetime.datetime.now()
-    name = f"d{args.decision:03d}-{choice}" + ("-check" if args.max_new_steps else "")
+    name = f"d{args.decision:03d}-{choice}" + (
+        "-replay" if args.stop_at_score else "-check" if args.max_new_steps else ""
+    )
     branch_dir = run_dir / "branches" / name
     n = 2
     while branch_dir.exists():
@@ -171,6 +177,7 @@ def main() -> int:
         "proposals": record["proposals"],
         "started": started.isoformat(timespec="seconds"),
         "max_new_steps": args.max_new_steps,
+        "stop_at_score": args.stop_at_score,
     }
 
     env = MLGymEnv(EnvironmentArguments.from_dict(run_args["environment"]), devices=["cpu_0"])
@@ -186,6 +193,7 @@ def main() -> int:
             choice_step["spend"],
             traj_dir=branch_dir,
             max_new_steps=args.max_new_steps,
+            stop_at_score=args.stop_at_score,
         )
     finally:
         env.close()

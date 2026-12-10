@@ -1086,8 +1086,9 @@ class MLGymEnv(gym.Env):
 
     def _submit_best_version(self, info: AgentInfo, action: str) -> tuple[str, float, bool, AgentInfo]:
         """
-        End a held-out episode by scoring the saved version with the best validation RMSE on the reward houses.
-        The final test houses are not scored here: every version keeps its predictions for a later evaluation.
+        End a held-out episode by selecting the saved version with the best validation RMSE and, on a split with
+        reward houses, scoring it on them. The final test houses are not scored here: every version keeps its
+        predictions for a later evaluation.
         """
         assert isinstance(self.task, HeldoutCSVSubmissionTasks)
         observation = f"Exited ({action})"
@@ -1096,7 +1097,7 @@ class MLGymEnv(gym.Env):
             info["exit_status"] = f"submission_not_found ({action})"
             return observation, 0, True, info
         best = min(self.versions, key=lambda version: version["validation"]["rmse"])
-        reward_metrics = self.task.score_reward(best["test_predictions"])
+        reward_metrics = self.task.score_reward(best["test_predictions"]) if self.task.has_reward else None
         self.logger.info(f"Selected version {best['version']}; reward score: {reward_metrics}")
         info["exit_status"] = "submitted" if action == "submit" else f"autosubmission ({action})"
         info["submission"] = f"version {best['version']}"

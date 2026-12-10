@@ -147,6 +147,8 @@ class LiteLLMModel(BaseModel):
         completion_kwargs = {**(_match(self.model_name, SELF_SERVED_REQUEST_DEFAULTS) or {}), **self.args.completion_kwargs}
         if self.lm_provider == "anthropic":
             completion_kwargs["max_tokens"] = self.model_max_output_tokens
+        if self.args.sampling_seed is not None:
+            completion_kwargs["seed"] = self.args.sampling_seed
         try:
             response: litellm.types.utils.ModelResponse = litellm.completion(
                 model=model_name or self.model_name,
