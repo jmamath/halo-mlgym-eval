@@ -79,6 +79,10 @@ GLOBAL_WORKSPACE_DIR = Path(os.getenv("MLGYM_WORKSPACE_PATH", str(REPO_ROOT / "w
 
 EDIT_PATTERN = re.compile(r"^edit\s+(\d+):(\d+)(?:\n|$|\s)", re.MULTILINE)
 DIFF_SNAPSHOT = "/tmp/mlgym_decision_start"
+UNCLOSED_HEREDOC_MESSAGE = (
+    "\nNothing was run: a here-document is never closed. Its end marker must be alone on its own line, "
+    "after real line breaks (not the characters \\n)."
+)
 TRAIN_COMMANDS = ["torchrun", "python", "python3", "accelerate", "deepspeed"]
 # commands allowed to run longer than this are stopped once their processes use no CPU for this long (0: off)
 STALL_TIMEOUT = float(os.getenv("MLGYM_STALL_TIMEOUT", "60"))
@@ -1364,6 +1368,9 @@ class MLGymEnv(gym.Env):
         # A fixed delimiter such as EOF would end early on the agent's own heredocs and run the rest.
         eof = f"MLGYM_SYNTAX_CHECK_{uuid.uuid4().hex}"
         output = self._communicate(f"{self.bash_path} -n <<'{eof}'\n{input}\n{eof}\n")
+        # bash only warns about an unclosed heredoc, but running one leaves the shell waiting for its end marker.
+        if "delimited by end-of-file" in output:
+            return output + UNCLOSED_HEREDOC_MESSAGE, False
         return output, self.returncode == 0
 
     def _setup_workspace(self) -> None:
