@@ -147,8 +147,18 @@ class AgentArguments(FlattenedAccess, FrozenSerializable):
     forecasts: bool = True
     # number of proposals asked for at each decision point: 2, 4 or 8
     num_proposals: int = 2
+    # who answers the choice prompt: "model", or "greedy" (lowest forecast, first on ties; chosen in code, no model call)
+    choice_rule: str = "model"
+    # litellm model for the choice reply only, e.g. hosted_vllm/inkling-2-mini-dpo; every other reply uses the main model
+    choice_model: str | None = None
 
     def __post_init__(self) -> None:
+        if self.choice_rule not in ("model", "greedy"):
+            msg = f"choice_rule must be 'model' or 'greedy', got {self.choice_rule!r}."
+            raise ValueError(msg)
+        if self.choice_rule == "greedy" and self.choice_model is not None:
+            msg = "choice_model is only used with choice_rule 'model'."
+            raise ValueError(msg)
         if self.config is None and self.agent_config_path is not None:
             # If unassigned, we load the config from the file to store its contents with the overall arguments
             config = AgentConfig.load_yaml(self.agent_config_path)
@@ -186,6 +196,9 @@ class BaseAgent:
 
         # Get model details
         self.model = get_model(args.model, self.tools.commands)
+        if args.choice_model is not None and not args.model.model_name.startswith("litellm"):
+            msg = f"choice_model needs a litellm model, got {args.model.model_name!r}."
+            raise ValueError(msg)
 
         # Get system arguments
         self.system_args = {
@@ -567,7 +580,27 @@ class BaseAgent:
         if self._injected_reply is not None:
             self._last_prompt_at_choice = self._last_prompt
             return self._use_injected_reply()
+        return self._query(local_history)
+
+    def _query(self, local_history: list[HistoryItem]) -> str:
+        """Query the main model, except for a choice reply when a choice rule or choice model is set."""
+        if self.forecasts is not None and self.forecasts.phase == "choice":
+            if self._args.choice_rule == "greedy":
+                return self._greedy_choice_reply()
+            if self._args.choice_model is not None:
+                self.logger.info(f"Choice reply from {self._args.choice_model} ({self.name})")
+                return self.model.query(local_history, model_name=self._args.choice_model)  # type: ignore[call-arg]
         return self.model.query(local_history)
+
+    def _greedy_choice_reply(self) -> str:
+        """The choice reply of the greedy rule: the proposal with the lowest forecast, the first one on ties. Free."""
+        assert self.forecasts is not None
+        assert self.forecasts.forecast is not None
+        proposals = self.forecasts.forecast["proposals"]
+        low = min(p["forecast_rmse"] for p in proposals)
+        choice = next(p["id"] for p in proposals if p["forecast_rmse"] == low)
+        self.logger.info(f"Greedy choice ({self.name}): {choice}, forecast {low}")
+        return f"CHOICE: {choice}"
 
     def _use_injected_reply(self) -> str:
         """Return the injected reply instead of querying the model, and charge its recorded spend."""

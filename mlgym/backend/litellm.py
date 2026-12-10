@@ -128,7 +128,8 @@ class LiteLLMModel(BaseModel):
             )
         ),
     )
-    def query(self, history: list[HistoryItem], is_demonstration: bool = False) -> str:
+    def query(self, history: list[HistoryItem], is_demonstration: bool = False, model_name: str | None = None) -> str:
+        """Query the model; `model_name` sends this one request to another model on the same server, at this price."""
         messages = self.history_to_messages(history, is_demonstration)
         # ensure that we are not just passing the demostratin (str)
         assert isinstance(messages, list)
@@ -148,7 +149,7 @@ class LiteLLMModel(BaseModel):
             completion_kwargs["max_tokens"] = self.model_max_output_tokens
         try:
             response: litellm.types.utils.ModelResponse = litellm.completion(
-                model=self.model_name,
+                model=model_name or self.model_name,
                 messages=messages,
                 temperature=self.args.temperature,
                 top_p=self.args.top_p,
