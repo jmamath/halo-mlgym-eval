@@ -1,11 +1,13 @@
 """
 Collect measured outcomes for all proposals at every decision point of held-out runs (JM-62 step 2).
 
-Each lane is a fixed set of CPUs (default 0-1, 2-3, 4-5, 6-7). A lane takes one run at a time: it runs the main
-run to the end of its budget (`run.py`, three replies per decision point, base model for every call), then replays,
-one after another, every proposal the run did not pick, from the saved choice checkpoint (`branch.py
---stop_at_score`). A replay stops at its first successful validation or `--max_replay_steps` steps after the
-choice; one that stops without a score is recorded as failed. Every container of a lane is pinned to its CPUs.
+Each lane is a fixed set of CPUs (default 0-1, 2-3, 4-5, 6-7), and every container of a lane is pinned to its
+CPUs. The lanes share one queue of jobs: a free lane takes the next main run if one is waiting, else the next
+replay. A main run goes to the end of its budget (`run.py`, three replies per decision point, base model for every
+call); when it ends, every proposal it did not pick is queued as a replay from the saved choice checkpoint
+(`branch.py --stop_at_score`), so a run's replays spread over all free lanes. A replay stops at its first
+successful validation or `--max_replay_steps` steps after the choice; one that stops without a score is recorded
+as failed. A run's `outcomes.json` is written once its last replay ends.
 
 Only decision points whose own choice reached a score within `--max_replay_steps` steps after the choice are
 replayed: the others can never have all four outcomes measured, by the same rule.
@@ -24,9 +26,9 @@ RMSE (or null) and steps after the choice, and whether all four were measured.
 from __future__ import annotations
 
 import argparse
+import collections
 import datetime
 import json
-import queue
 import subprocess
 import sys
 import threading
@@ -178,45 +180,88 @@ def newest_run(label: str) -> Path | None:
     return runs[-1] if runs else None
 
 
-def work_lane(
-    args: argparse.Namespace, lane: str, jobs: queue.Queue[int | Path], logs: Path, report: list[dict[str, Any]]
-) -> None:
-    while True:
-        try:
-            job = jobs.get_nowait()
-        except queue.Empty:
-            return
-        started = datetime.datetime.now()
-        if isinstance(job, int):
-            label = f"{args.label}-s{job}"
-            say(f"lane {lane}: main run seed {job} starts")
-            status = run_logged(main_run_command(args, job, lane, label), logs / f"{label}.out", args.dry_run)
-            run_dir = newest_run(label)
-            say(f"lane {lane}: main run seed {job} ended (exit {status}) {run_dir}")
-            if args.dry_run or run_dir is None:
-                continue
-        else:
-            run_dir = job
+class Scheduler:
+    """The shared job queue: main runs first, then replays; a run is summarised when its last replay ends."""
+
+    def __init__(self, args: argparse.Namespace, logs: Path) -> None:
+        self.args = args
+        self.logs = logs
+        self.mains: collections.deque[int] = collections.deque()
+        self.replays: collections.deque[tuple[Path, int, str]] = collections.deque()
+        self.in_flight = 0
+        self.left: dict[Path, int] = {}
+        self.info: dict[Path, dict[str, Any]] = {}
+        self.report: list[dict[str, Any]] = []
+        self.cond = threading.Condition()
+
+    def add_run(self, run_dir: Path, info: dict[str, Any]) -> None:
+        """Queue a finished main run's missing replays, or summarise it if none are missing. Holds the lock."""
         if not (run_dir / "forecasts" / "decisions.json").exists():
-            say(f"lane {lane}: {run_dir} has no decision log; skipped")
-            continue
-        main_done = datetime.datetime.now()
-        todo = pending_replays(run_dir, args.max_replay_steps)
-        say(f"lane {lane}: {len(todo)} replays for {run_dir.name}")
-        for decision, letter in todo:
-            command = replay_command(args, run_dir, decision, letter, lane)
-            status = run_logged(command, logs / f"{run_dir.name}__d{decision:03d}-{letter}.out", args.dry_run)
-            say(f"lane {lane}: replay d{decision:03d}-{letter} of {run_dir.name} ended (exit {status})")
-        summary = write_outcomes(run_dir, args.max_replay_steps)
+            say(f"{run_dir} has no decision log; skipped")
+            return
+        todo = pending_replays(run_dir, self.args.max_replay_steps)
+        say(f"{len(todo)} replays queued for {run_dir.name}")
+        self.info[run_dir] = info | {"main_done": datetime.datetime.now()}
+        self.left[run_dir] = len(todo)
+        self.replays.extend((run_dir, decision, letter) for decision, letter in todo)
+        if not todo:
+            self.finish(run_dir)
+
+    def finish(self, run_dir: Path) -> None:
+        info = self.info.pop(run_dir)
+        summary = write_outcomes(run_dir, self.args.max_replay_steps)
         summary |= {
             "run": str(run_dir),
-            "lane": lane,
-            "main_minutes": round((main_done - started).total_seconds() / 60, 1),
-            "replay_minutes": round((datetime.datetime.now() - main_done).total_seconds() / 60, 1),
+            "main_lane": info.get("lane"),
+            "main_minutes": info.get("main_minutes"),
+            "replay_minutes": round((datetime.datetime.now() - info["main_done"]).total_seconds() / 60, 1),
         }
-        say(f"lane {lane}: {run_dir.name} done: {json.dumps(summary)}")
-        with PRINT_LOCK:
-            report.append(summary)
+        say(f"{run_dir.name} done: {json.dumps(summary)}")
+        self.report.append(summary)
+
+    def next_job(self) -> int | tuple[Path, int, str] | None:
+        with self.cond:
+            while not self.mains and not self.replays and self.in_flight:
+                self.cond.wait()
+            if not self.mains and not self.replays:
+                self.cond.notify_all()
+                return None
+            self.in_flight += 1
+            return self.mains.popleft() if self.mains else self.replays.popleft()
+
+    def work(self, lane: str) -> None:
+        while (job := self.next_job()) is not None:
+            if isinstance(job, int):
+                self.main_run(lane, job)
+            else:
+                self.replay(lane, *job)
+
+    def main_run(self, lane: str, seed: int) -> None:
+        label = f"{self.args.label}-s{seed}"
+        started = datetime.datetime.now()
+        say(f"lane {lane}: main run seed {seed} starts")
+        command = main_run_command(self.args, seed, lane, label)
+        status = run_logged(command, self.logs / f"{label}.out", self.args.dry_run)
+        run_dir = newest_run(label)
+        say(f"lane {lane}: main run seed {seed} ended (exit {status}) {run_dir}")
+        minutes = round((datetime.datetime.now() - started).total_seconds() / 60, 1)
+        with self.cond:
+            if run_dir is not None and not self.args.dry_run:
+                self.add_run(run_dir, {"lane": lane, "main_minutes": minutes})
+            self.in_flight -= 1
+            self.cond.notify_all()
+
+    def replay(self, lane: str, run_dir: Path, decision: int, letter: str) -> None:
+        command = replay_command(self.args, run_dir, decision, letter, lane)
+        log = self.logs / f"{run_dir.name}__d{decision:03d}-{letter}.out"
+        status = run_logged(command, log, self.args.dry_run)
+        say(f"lane {lane}: replay d{decision:03d}-{letter} of {run_dir.name} ended (exit {status})")
+        with self.cond:
+            self.left[run_dir] -= 1
+            if self.left[run_dir] == 0:
+                self.finish(run_dir)
+            self.in_flight -= 1
+            self.cond.notify_all()
 
 
 def main() -> int:
@@ -242,17 +287,17 @@ def main() -> int:
 
     logs = TRAJECTORIES / f"{args.label}_logs"
     logs.mkdir(parents=True, exist_ok=True)
-    jobs: queue.Queue[int | Path] = queue.Queue()
-    for run in args.runs:
-        jobs.put(run.resolve())
-    for seed in args.seeds:
-        jobs.put(seed)
-    report: list[dict[str, Any]] = []
-    threads = [threading.Thread(target=work_lane, args=(args, lane, jobs, logs, report)) for lane in args.lanes]
+    scheduler = Scheduler(args, logs)
+    with scheduler.cond:
+        scheduler.mains.extend(args.seeds)
+        for run in args.runs:
+            scheduler.add_run(run.resolve(), {})
+    threads = [threading.Thread(target=scheduler.work, args=(lane,)) for lane in args.lanes]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
+    report = scheduler.report
     if report:
         stamp = f"{datetime.datetime.now():%Y-%m-%d_%H%M}"
         (logs / f"report_{stamp}.json").write_text(json.dumps(report, indent=2))
