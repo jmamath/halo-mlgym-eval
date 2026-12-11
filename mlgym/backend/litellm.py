@@ -128,8 +128,15 @@ class LiteLLMModel(BaseModel):
             )
         ),
     )
-    def query(self, history: list[HistoryItem], is_demonstration: bool = False, model_name: str | None = None) -> str:
-        """Query the model; `model_name` sends this one request to another model on the same server, at this price."""
+    def query(
+        self,
+        history: list[HistoryItem],
+        is_demonstration: bool = False,
+        model_name: str | None = None,
+        temperature: float | None = None,
+    ) -> str:
+        """Query the model; `model_name` sends this one request to another model on the same server, at this price,
+        and `temperature` overrides the model's temperature for it."""
         messages = self.history_to_messages(history, is_demonstration)
         # ensure that we are not just passing the demostratin (str)
         assert isinstance(messages, list)
@@ -153,7 +160,7 @@ class LiteLLMModel(BaseModel):
             response: litellm.types.utils.ModelResponse = litellm.completion(
                 model=model_name or self.model_name,
                 messages=messages,
-                temperature=self.args.temperature,
+                temperature=self.args.temperature if temperature is None else temperature,
                 top_p=self.args.top_p,
                 api_version=self.args.api_version,
                 **completion_kwargs,

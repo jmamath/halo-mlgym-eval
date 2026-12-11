@@ -220,6 +220,8 @@ class ForecastLog:
         self.start_version: int | None = None
         self.tried: dict[str, int] = {"the starter train.py": round(baseline_rmse)}
         self.first_decision = 1
+        # JM-62 disagreement tree: the shadow forecasts and choice of the open decision, set by the agent
+        self.shadow: dict[str, Any] | None = None
 
     @property
     def side_call(self) -> bool:
@@ -395,6 +397,7 @@ class ForecastLog:
             "choice_response": response,
             "choice": self.parsed,
             "choice_state": f"forecasts/choices/d{self.next_decision:03d}.json",
+            **({"shadow": self.shadow} if self.shadow is not None else {}),
             **(
                 {
                     "proposal_step": self.forecast["proposal_reply"]["step"],
@@ -411,6 +414,7 @@ class ForecastLog:
         self.waiting_steps = []
         self.parsed = None
         self.forecast = None
+        self.shadow = None
         self.phase = None
 
     def _close(self, outcome: dict[str, Any], diff: str | None) -> None:

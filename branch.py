@@ -12,6 +12,11 @@ like a full run.
     python branch.py <run> --decision 1 --choice C --host_url https://<job>--8000.hf.jobs/v1
     python branch.py <run> --decision 1 --choice A --max_new_steps 2 ...   # replay the recorded choice briefly
     python branch.py <run> --decision 1 --choice B --stop_at_score --max_new_steps 15 ...   # JM-62 outcome replay
+    python branch.py <run> --decision 3 --shadow ...   # JM-62 disagreement tree: the shadow forecasts and choice
+
+With `--shadow` (runs with `--shadow_forecast_model`), the branch takes the decision's shadow instead: the choice
+prompt is rebuilt with the shadow model's forecasts in place of the recorded ones, and the shadow choice is the
+injected reply. It is charged the recorded choice's spend, like any branch.
 
 After the run, the branch's steps are compared with the original run for as long as they agree, which checks
 the handoff when the recorded choice is replayed.
@@ -94,6 +99,17 @@ def steps_before(run_dir: Path) -> int:
     return json.loads(meta.read_text())["choice_step"] - 1 if meta.exists() else 0
 
 
+def take_shadow(checkpoint: dict[str, Any]) -> dict[str, Any] | None:
+    """The checkpoint's shadow, with its forecasts put in place of the recorded ones; None without a shadow choice."""
+    shadow = checkpoint.get("shadow")
+    if not shadow or shadow.get("choice") is None:
+        return None
+    forecast = checkpoint["forecasts"]["forecast"]
+    forecast["proposals"] = shadow["proposals"]
+    forecast["response"] = shadow["forecast_response"]
+    return shadow
+
+
 def compare_with_original(run_dir: Path, branch_dir: Path, first_index: int) -> dict[str, Any]:
     """Count the history messages from `first_index` on that equal the original run's, up to the first difference."""
     original = json.loads((run_dir / "housePriceHeldout.traj").read_text())["history"]
@@ -110,7 +126,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("run_dir", type=Path)
     parser.add_argument("--decision", type=int, required=True)
-    parser.add_argument("--choice", required=True, help="proposal letter to inject as the choice reply")
+    parser.add_argument("--choice", help="proposal letter to inject as the choice reply")
+    parser.add_argument("--shadow", action="store_true", help="take the decision's shadow forecasts and choice")
     parser.add_argument("--host_url", help="model server; defaults to the one in the run's args.yaml")
     parser.add_argument("--model_name", help="override the model, e.g. replay for a scripted test")
     parser.add_argument("--replay_path", help="replay file, with --model_name replay")
@@ -120,18 +137,23 @@ def main() -> int:
     )
     parser.add_argument("--cpuset", help="CPUs the container may use, e.g. 0-1; defaults to the run's setting")
     args = parser.parse_args()
+    if (args.choice is None) == (not args.shadow):
+        parser.error("give exactly one of --choice and --shadow")
     load_environment_variables()
 
     run_dir: Path = args.run_dir
     checkpoint_path = run_dir / "forecasts" / "choices" / f"d{args.decision:03d}.json"
     checkpoint = json.loads(checkpoint_path.read_text())
+    decisions_log = json.loads((run_dir / "forecasts" / "decisions.json").read_text())
     record = next(
-        r
-        for r in json.loads((run_dir / "forecasts" / "decisions.json").read_text())["records"]
-        if r.get("decision") == args.decision
+        r for r in [*decisions_log["records"], decisions_log.get("open") or {}] if r.get("decision") == args.decision
     )
     choice_step = next(s for s in record["steps"] if s.get("kind") == "choice")
-    choice = args.choice.upper()
+    shadow = take_shadow(checkpoint) if args.shadow else None
+    if args.shadow and shadow is None:
+        print(f"Decision {args.decision} has no shadow choice")
+        return 1
+    choice = (shadow["choice"] if shadow else args.choice).upper()
     if choice not in {p["id"] for p in record["proposals"]}:
         print(f"{choice} is not one of the proposals {[p['id'] for p in record['proposals']]}")
         return 1
@@ -149,7 +171,7 @@ def main() -> int:
 
     started = datetime.datetime.now()
     name = f"d{args.decision:03d}-{choice}" + (
-        "-replay" if args.stop_at_score else "-check" if args.max_new_steps else ""
+        "-shadow" if args.shadow else "-replay" if args.stop_at_score else "-check" if args.max_new_steps else ""
     )
     branch_dir = run_dir / "branches" / name
     n = 2
@@ -178,8 +200,11 @@ def main() -> int:
         "started": started.isoformat(timespec="seconds"),
         "max_new_steps": args.max_new_steps,
         "stop_at_score": args.stop_at_score,
+        "shadow": shadow,
     }
 
+    # written again at the end; a branch forked from this one while it still runs reads its choice step here
+    (branch_dir / "branch.json").write_text(json.dumps(meta, indent=2))
     env = MLGymEnv(EnvironmentArguments.from_dict(run_args["environment"]), devices=["cpu_0"])
     try:
         env.versions_dir = branch_dir / "versions"

@@ -25,7 +25,7 @@ from simple_parsing.helpers.flatten import FlattenedAccess
 from simple_parsing.helpers.serialization.serializable import FrozenSerializable
 from tenacity import RetryError
 
-from mlgym.agent.forecasts import ForecastLog, stats_delta
+from mlgym.agent.forecasts import ForecastLog, parse_choice, parse_forecast_only, stats_delta
 from mlgym.agent.history_processors import HistoryProcessor
 from mlgym.agent.parsing import ParseFunction
 from mlgym.backend.debugging import ReplayModel
@@ -162,6 +162,13 @@ class AgentArguments(FlattenedAccess, FrozenSerializable):
     choice_rule: str = "model"
     # litellm model for the choice reply only, e.g. hosted_vllm/inkling-2-mini-dpo; every other reply uses the main model
     choice_model: str | None = None
+    # litellm model for the forecast side call only, e.g. hosted_vllm/grpo-final; every other reply uses the main model
+    forecast_model: str | None = None
+    # temperature of the forecast side call only; unset, it uses the model's temperature
+    forecast_temperature: float | None = None
+    # JM-62 disagreement tree: at each choice, also ask this litellm model for the forecasts and the choice model
+    # for the choice they lead to, free of charge; the result is recorded for forking, nothing else changes
+    shadow_forecast_model: str | None = None
 
     def __post_init__(self) -> None:
         if self.choice_rule not in ("model", "greedy"):
@@ -207,8 +214,14 @@ class BaseAgent:
 
         # Get model details
         self.model = get_model(args.model, self.tools.commands)
-        if args.choice_model is not None and not args.model.model_name.startswith("litellm"):
-            msg = f"choice_model needs a litellm model, got {args.model.model_name!r}."
+        routed = (
+            args.choice_model is not None
+            or args.forecast_model is not None
+            or args.forecast_temperature is not None
+            or args.shadow_forecast_model is not None
+        )
+        if routed and not args.model.model_name.startswith("litellm"):
+            msg = f"choice_model, forecast_model and forecast_temperature need a litellm model, got {args.model.model_name!r}."
             raise ValueError(msg)
 
         # Get system arguments
@@ -236,6 +249,9 @@ class BaseAgent:
         # a reply and its spend to use in place of the next model call, when a run is resumed at a choice
         self._injected_reply: tuple[str, dict[str, Any]] | None = None
         self._last_prompt_at_choice: list[dict[str, str]] = []
+        # the processed history sent with the last forecast side call, and the shadow result of the open decision
+        self._side_call_history: list[HistoryItem] = []
+        self._shadow: dict[str, Any] | None = None
         # FIXME: Trace is not a custom logging level, and is thus not recognized by mypy.
         self._default_logging_level = logging.INFO if args.log_verbose_to_console else logging.TRACE  # type: ignore
 
@@ -455,6 +471,9 @@ class BaseAgent:
                 "recent_reply_costs": list(self._reply_costs),
             },
             "forecasts": self.forecasts.state(),
+            "shadow": self._shadow
+            if self._shadow and self._shadow["decision"] == self.forecasts.next_decision
+            else None,
         }
         path = self.forecasts.directory / "choices" / f"d{self.forecasts.next_decision:03d}.json"
         try:
@@ -597,6 +616,8 @@ class BaseAgent:
         local_history = self.local_history
         self._last_prompt = self.model.history_to_messages(local_history)  # type: ignore[assignment]
         if self.forecasts is not None and self.forecasts.phase == "choice":
+            if self._args.shadow_forecast_model is not None and self._injected_reply is None:
+                self._shadow_choice(local_history, messages)
             self._save_choice_state(state)
         if self._injected_reply is not None:
             self._last_prompt_at_choice = self._last_prompt
@@ -604,7 +625,20 @@ class BaseAgent:
         return self._query(local_history)
 
     def _query(self, local_history: list[HistoryItem]) -> str:
-        """Query the main model, except for a choice reply when a choice rule or choice model is set."""
+        """Query the main model, except for a choice reply when a choice rule or choice model is set, and for the
+        forecast side call when a forecast model or temperature is set."""
+        if self.forecasts is not None and self.forecasts.side_call:
+            self._side_call_history = list(local_history)
+        forecast_routed = self._args.forecast_model is not None or self._args.forecast_temperature is not None
+        if self.forecasts is not None and self.forecasts.side_call and forecast_routed:
+            self.logger.info(
+                f"Forecast reply from {self._args.forecast_model or 'the main model'} at temperature "
+                f"{self._args.forecast_temperature if self._args.forecast_temperature is not None else 'unchanged'} "
+                f"({self.name})"
+            )
+            return self.model.query(  # type: ignore[call-arg]
+                local_history, model_name=self._args.forecast_model, temperature=self._args.forecast_temperature
+            )
         if self.forecasts is not None and self.forecasts.phase == "choice":
             if self._args.choice_rule == "greedy":
                 return self._greedy_choice_reply()
@@ -612,6 +646,56 @@ class BaseAgent:
                 self.logger.info(f"Choice reply from {self._args.choice_model} ({self.name})")
                 return self.model.query(local_history, model_name=self._args.choice_model)  # type: ignore[call-arg]
         return self.model.query(local_history)
+
+    def _shadow_choice(self, local_history: list[HistoryItem], messages: list[str]) -> None:
+        """
+        JM-62 disagreement tree: the forecasts of the shadow forecast model on the same side-call prompt, and the
+        choice the choice model makes when shown them instead, in a choice prompt that differs only in the
+        forecasts. Neither call is charged or enters the history. Computed once per decision (a re-shown choice
+        prompt keeps it); None on a format error or a failed call.
+        """
+        assert self.forecasts is not None
+        assert self.forecasts.forecast is not None
+        decision = self.forecasts.next_decision
+        if self._shadow is not None and self._shadow["decision"] == decision:
+            return
+        from mlgym.backend.base import APIStats
+
+        shadow: dict[str, Any] = {"decision": decision, "model": self._args.shadow_forecast_model, "choice": None}
+        stats = self.model.stats.to_dict()
+        record = self.forecasts.forecast
+        main_proposals = record["proposals"]
+        try:
+            forecast_reply = self.model.query(  # type: ignore[call-arg]
+                self._side_call_history, model_name=self._args.shadow_forecast_model
+            )
+            shadow["forecast_response"] = forecast_reply
+            proposals = parse_forecast_only(
+                forecast_reply, [{k: v for k, v in p.items() if k != "forecast_rmse"} for p in main_proposals]
+            )
+            shadow["proposals"] = proposals
+            record["proposals"] = proposals
+            try:
+                suffix = self.forecasts.prompt_suffix()
+            finally:
+                record["proposals"] = main_proposals
+            assert suffix is not None
+            shadow_message = "\n".join([*messages[:-1], suffix])
+            shadow_history = [*local_history[:-1], {**local_history[-1], "content": shadow_message}]
+            choice_reply = self.model.query(  # type: ignore[call-arg]
+                shadow_history, model_name=self._args.choice_model
+            )
+            shadow["choice_response"] = choice_reply
+            shadow["choice"] = parse_choice(choice_reply, self.forecasts.num_proposals)
+        except FormatError as e:
+            shadow["error"] = f"format: {e.args[0]}"
+        except Exception as e:
+            shadow["error"] = f"call failed: {e}"
+        finally:
+            self.model.stats = APIStats(**stats)
+        self.logger.info(f"Shadow choice ({self.name}) at decision {decision}: {shadow['choice']}")
+        self._shadow = shadow
+        self.forecasts.shadow = shadow
 
     def _greedy_choice_reply(self) -> str:
         """The choice reply of the greedy rule: the proposal with the lowest forecast, the first one on ties. Free."""
