@@ -35,19 +35,23 @@ from typing import Any
 STATUS = "(Current Step:"
 DECISION = "DECISION POINT."
 CHOICE = "CHOICE POINT."
+FORECAST = "FORECAST POINT."
 PROPOSAL = "PROPOSAL A:"
 CHARS_PER_TOKEN = 3.6
 
 Message = dict[str, str]
 
 
-def parts(messages: list[Message]) -> tuple[Message, Message, Message, Message, Message]:
-    """The system prompt, first user message, decision prompt, proposals reply and choice prompt of a choice."""
+def parts(messages: list[Message], last: str = CHOICE) -> tuple[Message, Message, Message, Message, Message]:
+    """
+    The system prompt, first user message, decision prompt, proposals reply and the prompt after it (the choice
+    prompt, or with `last=FORECAST` the forecast prompt of a forecast side call).
+    """
     reply = max(i for i, m in enumerate(messages) if m["role"] == "assistant" and PROPOSAL in m["content"])
     decision = max(i for i in range(reply) if messages[i]["role"] == "user" and DECISION in messages[i]["content"])
     choice = messages[reply + 1]
-    if messages[0]["role"] != "system" or messages[1]["role"] != "user" or CHOICE not in choice["content"]:
-        msg = "The messages do not have the expected system, task, decision, proposals and choice."
+    if messages[0]["role"] != "system" or messages[1]["role"] != "user" or last not in choice["content"]:
+        msg = f"The messages do not have the expected system, task, decision, proposals and {last!r} prompt."
         raise ValueError(msg)
     return messages[0], messages[1], messages[decision], messages[reply], choice
 
@@ -68,10 +72,15 @@ def summary(checkpoint: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n\n"
 
 
-def compact_messages(checkpoint: dict[str, Any]) -> tuple[list[Message], bool]:
-    """The compact choice prompt, and whether anything was left out of the original."""
-    messages = checkpoint["messages"]
-    system, task, decision, reply, choice = parts(messages)
+def compact_messages(
+    checkpoint: dict[str, Any], messages: list[Message] | None = None, last: str = CHOICE
+) -> tuple[list[Message], bool]:
+    """
+    The compact prompt, and whether anything was left out of the original. `messages` defaults to the checkpoint's
+    choice messages; a forecast side call's prompt (`last=FORECAST`) shares its checkpoint's state.
+    """
+    messages = checkpoint["messages"] if messages is None else messages
+    system, task, decision, reply, choice = parts(messages, last)
     if decision is task:
         kept = [dict(system), dict(task), dict(reply), dict(choice)]
         return kept, len(messages) != len(kept)
