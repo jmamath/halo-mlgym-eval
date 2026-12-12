@@ -1,8 +1,9 @@
 """
 JM-62 step 4: fresh evaluation runs of base Inkling 2 Mini against the GRPO forecaster adapter, main runs only.
 
-Three arms share one model server: `base` (every call from base Mini), `forecast` (the adapter answers the forecast
-side call) and `forecast_choice` (the adapter answers the forecast and the choice calls). Base Mini always writes the
+Four arms share one model server: `base` (every call from base Mini), `forecast` (the adapter answers the forecast
+side call), `forecast_choice` (the adapter answers the forecast and the choice calls) and `noforecast` (base Mini,
+with no forecast call: proposals, then the choice, under `configs/agents/heldout_jm62_noforecast.yaml`). Base Mini always writes the
 proposals and runs the experiments. Each arm runs the same seeds, with the collection runs' settings (`run.py` as in
 `collect_outcomes.py`: $0.06 budget, temperature 0.7, four proposals). Runs share the CPU lanes, each container
 pinned to its lane; the run directories are labelled `<label>-<arm>-s<seed>`.
@@ -24,7 +25,8 @@ from collect_outcomes import TRAJECTORIES, main_run_command, say
 if TYPE_CHECKING:
     from pathlib import Path
 
-ARMS = ("base", "forecast", "forecast_choice")
+ARMS = ("base", "forecast", "forecast_choice", "noforecast")
+NO_FORECAST_CONFIG = "configs/agents/heldout_jm62_noforecast.yaml"
 
 
 def arm_args(arm: str, adapter: str) -> list[str]:
@@ -32,7 +34,15 @@ def arm_args(arm: str, adapter: str) -> list[str]:
         "base": [],
         "forecast": ["--forecast_model", adapter],
         "forecast_choice": ["--forecast_model", adapter, "--choice_model", adapter],
+        "noforecast": ["--forecast_call", "False"],
     }[arm]
+
+
+def run_command(args: argparse.Namespace, arm: str, seed: int, lane: str, label: str) -> list[str]:
+    command = [*main_run_command(args, seed, lane, label), *arm_args(arm, args.adapter)]
+    if arm == "noforecast":
+        command[command.index("--agent_config_path") + 1] = NO_FORECAST_CONFIG
+    return command
 
 
 def work(args: argparse.Namespace, lane: str, jobs: queue.Queue, logs_dir: Path) -> None:
@@ -42,7 +52,7 @@ def work(args: argparse.Namespace, lane: str, jobs: queue.Queue, logs_dir: Path)
         except queue.Empty:
             return
         label = f"{args.label}-{arm}-s{seed}"
-        command = [*main_run_command(args, seed, lane, label), *arm_args(arm, args.adapter)]
+        command = run_command(args, arm, seed, lane, label)
         say(f"lane {lane}: {label} starts")
         with (logs_dir / f"{label}.out").open("w") as out:
             status = subprocess.call(command, stdout=out, stderr=subprocess.STDOUT)

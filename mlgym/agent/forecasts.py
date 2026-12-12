@@ -195,9 +195,15 @@ class ForecastLog:
         num_proposals: int = 2,
         forecast_template: str | None = None,
         forecast_error_template: str | None = None,
+        forecast_call: bool = True,
     ) -> None:
         self.directory = directory
         self.separate_forecast = forecast_template is not None
+        # JM-62 no-forecast mode (three-reply mode only): the choice follows the proposals, with no forecast call
+        self.forecast_call = forecast_call
+        if not forecast_call and not self.separate_forecast:
+            msg = "A decision without a forecast call needs the separate forecast mode (a forecast_template)."
+            raise ValueError(msg)
         self.forecast_template = forecast_template
         self.forecast_error_template = forecast_error_template or error_template
         self.num_proposals = num_proposals
@@ -230,6 +236,8 @@ class ForecastLog:
 
     def forecast_summary(self) -> str:
         assert self.forecast is not None
+        if not self.forecast_call:
+            return ""
         return "\n".join(f"  {p['id']}: {p['forecast_rmse']:,.0f}" for p in self.forecast["proposals"])
 
     @property
@@ -370,7 +378,12 @@ class ForecastLog:
             return True
         entry["kind"] = reply
         record = {"step": step, "prompt": self.prompt, "response": response, "proposals": self.parsed}
-        if reply == "proposals":
+        if reply == "proposals" and not self.forecast_call:
+            proposals = [{**p, "forecast_rmse": None} for p in self.parsed]
+            self.forecast = {"step": step, "prompt": None, "response": None, "proposals": proposals}
+            self.forecast["proposal_reply"] = {k: v for k, v in record.items() if k != "proposals"}
+            self.phase = "choice"
+        elif reply == "proposals":
             self.proposals = record
             self.phase = "forecast"
         else:
@@ -438,7 +451,7 @@ class ForecastLog:
             "step": version["step"],
             "rmse": rmse,
             "payoff": self.open["start"]["incumbent"]["rmse"] - rmse,
-            "forecast_error": chosen["forecast_rmse"] - rmse,
+            "forecast_error": None if chosen["forecast_rmse"] is None else chosen["forecast_rmse"] - rmse,
         }
         self._close(outcome, diff)
         self.tried[chosen["text"]] = round(rmse)

@@ -169,10 +169,18 @@ class AgentArguments(FlattenedAccess, FrozenSerializable):
     # JM-62 disagreement tree: at each choice, also ask this litellm model for the forecasts and the choice model
     # for the choice they lead to, free of charge; the result is recorded for forking, nothing else changes
     shadow_forecast_model: str | None = None
+    # JM-62 no-forecast mode: each decision is proposals then the choice, with no forecast call (needs an agent
+    # config whose prompts do not mention forecasts)
+    forecast_call: bool = True
 
     def __post_init__(self) -> None:
         if self.choice_rule not in ("model", "greedy"):
             msg = f"choice_rule must be 'model' or 'greedy', got {self.choice_rule!r}."
+            raise ValueError(msg)
+        if not self.forecast_call and (
+            self.choice_rule == "greedy" or self.forecast_model is not None or self.shadow_forecast_model is not None
+        ):
+            msg = "Without a forecast call there are no forecasts for the greedy rule, a forecast model or a shadow."
             raise ValueError(msg)
         if self.choice_rule == "greedy" and self.choice_model is not None:
             msg = "choice_model is only used with choice_rule 'model'."
@@ -435,6 +443,7 @@ class BaseAgent:
             self._args.num_proposals,
             self.config.forecast_template,
             self.config.forecast_error_template,
+            self._args.forecast_call,
         )
         if forecast_dir is not None:
             try:
