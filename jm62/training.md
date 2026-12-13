@@ -25,19 +25,30 @@ The job mounts a folder at `/data`, and the config reads `/data/train.jsonl`. Th
 2. `python convert_adapter.py <checkpoint-115> <out>` renames the tensors to what vLLM expects and folds the LoRA scaling into the weights. Halo's own exporter refuses Inkling 2 Mini. The result, `adapter_model.safetensors`, has SHA-256 `27c27aa3aaec620232bd707e5250ca345f0b5fa9620dabad28a8d1392c22f674`. Rerunning the conversion on 13 December gave the same bytes.
 3. vLLM serves it with `--enable-lora --max-lora-rank 16 --lora-modules grpo-final=<out>`. MLGym's agent calls it as `hosted_vllm/grpo-final` for the forecast call only.
 
-## The training command for the judges
+## The commands for the judges
+
+The full training, `finetune.command` in the manifest, from the root of a clean checkout of the Halo fork, in
+`hopper-1.3.0` (the image of the base commit's Halo release), on one H200, about 40 minutes:
 
 ```
 PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline examples/grpo/offline/inkling2/offline-grpo-inkling2-mini-1gpu-lora-mlgym-forecast.yaml
 ```
 
-Run from the root of a clean checkout of the Halo fork, in `hopper-1.3.0` (the image of the base commit's Halo release),
-on one H200. Since Halo fork commit `4db0690a` the recipe reads the 116 groups from the Hugging Face dataset
-`jmamath/inkling2-mini-forecast-grpo` (Halo takes no `--dataset` override), so the command needs no mount. Our Halo changes
-are only recipe files, so the base commit's code is the code that runs.
+Since Halo fork commit `4db0690a` the recipe reads the 116 groups from the Hugging Face dataset
+`jmamath/inkling2-mini-forecast-grpo` (Halo takes no `--dataset` override), so the command needs no mount.
 
-Checked on 13 December with `jm62/modal_train_check.py`: the first 3 steps on a Modal H200, from a `git archive` of
-`4db0690a` placed at `/workspace`, with the dataset still private (the token was passed for that run only). Halo kept
-115 of 116 groups and 920 examples, as in the original run, and the loss, gradient norm and learning rate of the
-3 steps equal the original run's to every printed digit. 4 minutes in all; the full 115 steps took 38 minutes.
-Log: `logs/train_check_3steps.log`.
+`run.command` has to run on the unmodified base commit too, in a few minutes, with no token, installing nothing and
+writing outside the repository. It runs the first 3 steps of the same training, with the copy of the recipe in the
+dataset (`recipe.yaml`), so it runs the same way on both commits:
+
+```
+rm -rf /tmp/jm62 && python -c "from huggingface_hub import hf_hub_download; hf_hub_download('jmamath/inkling2-mini-forecast-grpo', 'recipe.yaml', repo_type='dataset', local_dir='/tmp/jm62')" && PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True halo launch grpo/offline /tmp/jm62/recipe.yaml --max_steps=3 --output_dir=/tmp/jm62/out
+```
+
+Our Halo changes are only recipe files and `competition/`, so both commits run the same Halo code. Checked on 13
+December with `jm62/modal_train_check.py` on a Modal H200, from clean checkouts (`git archive`) of the base commit and
+of Halo fork `56d36157`, with the dataset still private (the token was passed for that run only): base, ours, then
+ours again. Each kept 115 of 116 groups, as the original run, and printed the same loss, gradient norm and learning
+rate for the 3 steps as the original run's log, to every printed digit. 234 s on the first run (model download
+included), 122 s on the next. Without `rm -rf /tmp/jm62` a second run stops on the first one's output folder.
+Log: `logs/run_command_check.log`.

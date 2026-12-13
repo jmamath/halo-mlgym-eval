@@ -1,0 +1,6 @@
+exit 0 after 355 s
+{"seed": 301, "forecaster": "grpo-final", "run": "2026-12-13_1735__inkling-2-mini__100steps__jm55-smoke-adapter-s301", "selected_version": 4, "validation_rmse": 27295.417568393885, "test_rmse": 28064.554875193087, "spend_usd": 0.06102641999999999, "api_calls": 56}
+fit 730, validation 365, test 365 rows
+17:35:39 server ready: ['grpo-final', 'inkling-2-mini']
+17:35:39 episode jm55-smoke-adapter-s301 running, log trajectories/root/jm55-smoke-adapter-s301.out
+17:41:27 episode ended after 6 min

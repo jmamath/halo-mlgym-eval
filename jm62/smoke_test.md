@@ -39,3 +39,7 @@ This checks the pipeline, not the result; the reported comparison rests on nine 
 
 Earlier attempts found two gaps in a clean install, both fixed before this run: the split needs scikit-learn
 (`0705eac`), and an unpinned simple-parsing 0.1.9 broke `run.py` (`dfa3cc0` pins MLGym's direct dependencies).
+
+Rerun from the Halo fork's copy of this repository (`competition/mlgym` of Halo fork `56d36157`, from `git archive`),
+seed 301, 11 minutes: base 24,821, trained 28,065 test RMSE, spend $0.061 each, both exit 0. Logs:
+`logs/smoke_fork_*_s301.log`.
