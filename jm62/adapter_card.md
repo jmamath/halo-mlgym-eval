@@ -1,5 +1,5 @@
 ---
-license: other
+license: apache-2.0
 base_model: thinkingmachines/Inkling-2-Mini
 library_name: peft
 tags: [halo-competition, grpo, lora, forecasting, agents, mlgym]
