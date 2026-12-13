@@ -20,4 +20,6 @@ These scripts produced the Halo submission's data, adapter, evaluation and figur
 5. `jm62_eval.sh` and `jm62_tree.sh`: evaluation runs and disagreement trees. Test RMSE comes from `score_test.py` and `tree_analysis.py`.
 6. Figures, written to `jm62/figures/`: `jm62_hierarchy_plot.py` (Figure 1), `jm62_collection_tree_plot.py` (Figure 2), and `jm58_forecast_errors.py` then `jm58_forecast_error_density_plot.py` (Figure 3).
 
+**One evaluation command** (`jm62/evaluate.py`): one seed, one episode, its test RMSE and spend, with base forecasting or `--adapter`. It serves the model on the local GPU, or uses `--host_url`.
+
 Figure 3 uses the earlier JM-58 runs from `jm58_collect.sh`, on a 730/243/243/244 split and an earlier commit.

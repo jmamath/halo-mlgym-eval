@@ -45,7 +45,7 @@ def run_command(args: argparse.Namespace, arm: str, seed: int, lane: str, label:
     return command
 
 
-def work(args: argparse.Namespace, lane: str, jobs: queue.Queue, logs_dir: Path) -> None:
+def work(args: argparse.Namespace, lane: str, jobs: queue.Queue, logs_dir: Path, failed: list[str]) -> None:
     while True:
         try:
             arm, seed = jobs.get_nowait()
@@ -57,6 +57,8 @@ def work(args: argparse.Namespace, lane: str, jobs: queue.Queue, logs_dir: Path)
         with (logs_dir / f"{label}.out").open("w") as out:
             status = subprocess.call(command, stdout=out, stderr=subprocess.STDOUT)
         say(f"lane {lane}: {label} ended (exit {status})")
+        if status != 0:
+            failed.append(label)
 
 
 def main() -> int:
@@ -80,12 +82,16 @@ def main() -> int:
     for seed in args.seeds:
         for arm in args.arms:
             jobs.put((arm, seed))
-    threads = [threading.Thread(target=work, args=(args, lane, jobs, logs_dir)) for lane in args.lanes]
+    failed: list[str] = []
+    threads = [threading.Thread(target=work, args=(args, lane, jobs, logs_dir, failed)) for lane in args.lanes]
     for thread in threads:
         thread.start()
     for thread in threads:
         thread.join()
     say("all runs ended")
+    if failed:
+        say(f"FAILED runs: {sorted(failed)}")
+        return 1
     return 0
 
 
