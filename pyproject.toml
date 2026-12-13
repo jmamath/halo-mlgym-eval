@@ -51,6 +51,7 @@ dependencies = [
     "pymupdf4llm==2.2",
     "streamlit==1.68.0",
     "gputil==1.4.0",
+    "transformers==5.24.1",
 ]
 
 
