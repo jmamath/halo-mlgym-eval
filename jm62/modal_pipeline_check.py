@@ -104,6 +104,7 @@ def main() -> None:
             raise SystemExit("the vLLM server did not come up")
         chains = {
             "pipeline": [
+                ("split", "python data/housePriceHeldout/_helpers/_generate_split.py"),
                 ("collect", f"python collect_outcomes.py --host_url {url} --seeds {args.seed} --max_steps {args.max_steps}"),
                 ("prompts", f"TOK=$({TOKENIZER}) && python build_forecast_sft.py --seeds {args.seed} --tokenizer $TOK "
                             "--out data/check/prompts && wc -l data/check/prompts/*.jsonl"),
