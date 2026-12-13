@@ -16,7 +16,7 @@ A run can also be given as an existing run directory: then only its missing repl
 finished (a `branches/dNNN-X-replay*` folder with a `branch.json`) are skipped, so the script can be restarted.
 
     python collect_outcomes.py --host_url https://<job>--8000.hf.jobs/v1 --seeds 201 202 203 204
-    python collect_outcomes.py --host_url ... --runs trajectories/macbook/<run>      # finish a run's replays
+    python collect_outcomes.py --host_url ... --runs trajectories/<user>/<run>      # finish a run's replays
     python collect_outcomes.py --seeds 201 202 203 204 --dry_run                       # print the commands only
 
 Each run gets `outcomes.json`: per decision point, the four proposals with their forecasts, measured validation
@@ -32,12 +32,13 @@ import json
 import subprocess
 import sys
 import threading
+from getpass import getuser
 from pathlib import Path
 from typing import Any
 
 REPO = Path(__file__).resolve().parent
 PYTHON = sys.executable
-TRAJECTORIES = REPO / "trajectories" / "macbook"
+TRAJECTORIES = REPO / "trajectories" / getuser()
 AGENT_CONFIG = "configs/agents/heldout_jm62.yaml"
 PRINT_LOCK = threading.Lock()
 

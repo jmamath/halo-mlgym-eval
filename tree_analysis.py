@@ -10,7 +10,7 @@ side are the fork and its descendants, and the leaves below base's side are the 
 made later. The split's effect is the mean test RMSE of the first group minus that of the second (negative means
 the adapter-led choice helped). Leaves: each leaf's test RMSE with its counts of A and B choices.
 
-    python tree_analysis.py trajectories/macbook/jm62-tree_logs/tree.json [--out <file.json>]
+    python tree_analysis.py trajectories/<user>/jm62-tree_logs/tree.json [--out <file.json>]
 """
 
 from __future__ import annotations

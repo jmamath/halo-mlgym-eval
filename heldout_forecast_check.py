@@ -11,7 +11,7 @@ rule) and how often the lowest forecast is the measured best; and how many repli
 
     python heldout_forecast_check.py --host_url https://<job>--8000.hf.jobs/v1 --dataset data/jm62_sft/holdout \\
         --models inkling-2-mini inkling-2-mini-forecast-ep1 inkling-2-mini-forecast-ep2 inkling-2-mini-forecast-ep3 \\
-        --out trajectories/macbook/jm62_sft/heldout_check
+        --out trajectories/<user>/jm62_sft/heldout_check
 """
 
 from __future__ import annotations

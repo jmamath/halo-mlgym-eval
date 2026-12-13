@@ -32,13 +32,14 @@ import glob
 import json
 import re
 import sys
+from getpass import getuser
 from pathlib import Path
 from typing import Any
 
 from compact import FORECAST, Lengths, Message, compact_messages
 
 REPO = Path(__file__).resolve().parent
-TRAJECTORIES = REPO / "trajectories" / "macbook"
+TRAJECTORIES = REPO / "trajectories" / getuser()
 LETTERS = "ABCD"
 RESUMED = re.compile(r"d(\d{3})-[A-D]$")
 

@@ -6,7 +6,7 @@ keeps every version's `submission.csv` in `versions/vNNN/workspace.tar.gz`, but 
 script scores the selected version's predictions against `<private_data_path>/answer.csv` on the host, as
 `HeldoutCSVSubmissionTasks.score_test` does (no reward houses on this split). It runs no container and no model.
 
-    python score_test.py trajectories/macbook/2026-12-11_*jm62-eval-* [--out <file.json>]
+    python score_test.py trajectories/<user>/2026-12-11_*jm62-eval-* [--out <file.json>]
 """
 
 from __future__ import annotations
