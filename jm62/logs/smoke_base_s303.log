@@ -1,0 +1,6 @@
+exit 0 after 1368 s
+{"seed": 303, "forecaster": "base", "run": "2026-12-13_1612__inkling-2-mini__100steps__jm55-smoke-base-s303", "selected_version": 12, "validation_rmse": 29014.336578878887, "test_rmse": 157813.93853111617, "spend_usd": 0.06042000000000001, "api_calls": 60}
+fit 730, validation 365, test 365 rows
+16:12:15 server ready: ['grpo-final', 'inkling-2-mini']
+16:12:15 episode jm55-smoke-base-s303 running, log trajectories/root/jm55-smoke-base-s303.out
+16:34:11 episode ended after 22 min

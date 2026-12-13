@@ -7,12 +7,13 @@ the served adapter), each task container on its own 2
 CPUs. Modal does not offer GPUs in VM sandboxes, so `evaluate.py`'s own local serving is not exercised here.
 
     git archive <commit> | tar -x -C <checkout>
-    python jm62/modal_smoke_test.py --checkout <checkout> --adapter <vLLM adapter dir> --seed 301 --out <dir>
+    python jm62/modal_smoke_test.py --checkout <checkout> --adapter <vLLM adapter dir> --seeds 301 --out <dir>
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
 import secrets
 import threading
 import time
@@ -38,7 +39,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--checkout", type=Path, required=True)
     parser.add_argument("--adapter", type=Path, required=True)
-    parser.add_argument("--seed", type=int, default=301)
+    parser.add_argument("--seeds", type=int, nargs="+", default=[301])
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
@@ -60,7 +61,14 @@ def main() -> None:
 
     started = time.time()
     gpu = modal.Sandbox.create(*serve, app=app, image=gpu_image, gpu="H200", timeout=4 * 3600, encrypted_ports=[8000])
-    cpu = modal.Sandbox.create(app=app, image=cpu_image, runtime="vm", cpu=8, memory=32768, timeout=4 * 3600)
+    cpu = modal.Sandbox.create(
+        app=app,
+        image=cpu_image,
+        runtime="vm",
+        cpu=4 * len(args.seeds) + 2,
+        memory=16384 * len(args.seeds),
+        timeout=4 * 3600,
+    )
     say(f"GPU sandbox {gpu.object_id}, CPU sandbox {cpu.object_id}")
     try:
         url = gpu.tunnels()[8000].url + "/v1"
@@ -80,20 +88,22 @@ def main() -> None:
 
         results: dict[str, tuple[int, str, float]] = {}
 
-        def evaluate(name: str, extra: str, cpuset: str, delay: int) -> None:
+        def evaluate(name: str, seed: int, extra: str, cpuset: str, delay: int) -> None:
             time.sleep(delay)
             t0 = time.time()
             cmd = (
-                f"cd /mlgym && python jm62/evaluate.py --seed {args.seed} --host_url {url} --cpuset {cpuset} "
+                f"cd /mlgym && python jm62/evaluate.py --seed {seed} --host_url {url} --cpuset {cpuset} "
                 f"--label jm55-smoke {extra}"
             )
             results[name] = (*run(cpu, cmd, env={"HOSTED_VLLM_API_KEY": key}), time.time() - t0)
             say(f"{name} ended: exit {results[name][0]} after {results[name][2] / 60:.0f} min")
 
-        threads = [
-            threading.Thread(target=evaluate, args=("base", "", "0-1", 0)),
-            threading.Thread(target=evaluate, args=("adapter", "--adapter grpo-final", "2-3", 90)),
-        ]
+        threads = []
+        for i, seed in enumerate(args.seeds):
+            for j, (arm, extra) in enumerate([("base", ""), ("adapter", "--adapter grpo-final")]):
+                lane = 2 * i + j
+                job = (f"{arm}-s{seed}", seed, extra, f"{2 * lane}-{2 * lane + 1}", 45 * lane)
+                threads.append(threading.Thread(target=evaluate, args=job))
         for thread in threads:
             thread.start()
         for thread in threads:
@@ -105,6 +115,14 @@ def main() -> None:
             cpu, "cd /mlgym && ls -d trajectories/*/*jm55-smoke* && cat trajectories/*/*jm55-smoke*.out | tail -5"
         )
         (args.out / "runs.txt").write_text(listing)
+        p = cpu.exec(
+            "bash",
+            "-c",
+            "cd /mlgym && tar czf - trajectories/*/*jm55-smoke*/*.traj trajectories/*/*jm55-smoke*/results.json | base64 -w0",
+        )
+        archive = p.stdout.read()
+        p.wait()
+        (args.out / "trajectories.tar.gz").write_bytes(base64.b64decode(archive))
     finally:
         cpu.terminate()
         gpu.terminate()
