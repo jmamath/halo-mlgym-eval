@@ -10,7 +10,7 @@ The adapter served as `grpo-final` came from one offline GRPO job on 11 December
 - **Config:** `examples/grpo/offline/inkling2/offline-grpo-inkling2-mini-1gpu-lora-mlgym-forecast.yaml` in the Halo fork. It trains LoRA on the attention layers with learning rate 2e-5, cosine schedule, one epoch, no KL, 8 rows per optimizer step.
 - **Seed:** 42. The config sets none, so Transformers' default applies.
 - **Model:** `thinkingmachines/Inkling-2-Mini`, revision `fcd43a4241eb71e9f56f5f4d4bb125438cc613d9`, as the log shows. The config does not pin a revision.
-- **Image:** `public.ecr.aws/whitecircle/halo:hopper-1.3.0`, with Transformers 5.24.1. Minutes earlier, this tag resolved to `sha256:aaeab65bf047504335f83964f88e41575e0d7d4b7e3562392b68f297701425c5`.
+- **Image:** `public.ecr.aws/whitecircle/halo:hopper-1.3.0`, with Transformers 5.24.1. The tag resolved to `sha256:aaeab65bf047504335f83964f88e41575e0d7d4b7e3562392b68f297701425c5` minutes before the run and still did on 13 December. `jm62/env.sh` pins it.
 - **Hardware:** one H200 (Hugging Face Jobs, flavor `h200`).
 - **Time:** job `6b1bf2227e960a4a63392d5e` ran from 12:52:58 to 13:32:14 UTC, 39 minutes. Training itself took 38 minutes: 115 steps of about 20 seconds.
 - **Log:** `jm62/logs/grpo_final_train.log`, with the download and progress bars removed. It has the loss and reward statistics of every step.
