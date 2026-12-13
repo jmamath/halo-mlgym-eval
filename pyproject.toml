@@ -35,6 +35,7 @@ dependencies = [
     "numpy",
     "openai>=1.0",
     "pandas",
+    "scikit-learn",
     "simple-parsing",
     "huggingface_hub",
     "matplotlib",

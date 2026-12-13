@@ -26,6 +26,7 @@ Needs Docker, an NVIDIA GPU with the NVIDIA container runtime (unless `--host_ur
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -48,6 +49,7 @@ TASK_IMAGE = "mlgym-heldout:slim"
 ADAPTER_NAME = "grpo-final"
 SPLIT = REPO / "data/housePriceHeldout/_helpers/_generate_split.py"
 EXPECTED_ROWS = {"fit": 730, "validation": 365, "test": 365}
+SPLIT_IDS_SHA256 = "285a7e27bcd7654119490953505b233c915d67e74639cf886279014686763a53"
 
 
 def say(message: str) -> None:
@@ -71,6 +73,8 @@ def recreate_split() -> None:
     rows = {name: len(ids) for name, ids in split["ids"].items()}
     if split["seed"] != 42 or rows != EXPECTED_ROWS:
         fail(f"unexpected split: seed {split['seed']}, rows {rows}")
+    if hashlib.sha256(json.dumps(split["ids"], sort_keys=True).encode()).hexdigest() != SPLIT_IDS_SHA256:
+        fail("the recreated split's house Ids differ from the seed-42 split of the reported runs")
 
 
 def ensure_task_image() -> None:
