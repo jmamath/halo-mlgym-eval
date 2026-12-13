@@ -1,0 +1,6 @@
+exit 0 after 600 s
+{"seed": 301, "forecaster": "base", "run": "2026-12-13_1541__inkling-2-mini__100steps__jm55-smoke-base-s301", "selected_version": 3, "validation_rmse": 27456.555505838027, "test_rmse": 25363.293088730283, "spend_usd": 0.06037823999999999, "api_calls": 53}
+fit 730, validation 365, test 365 rows
+15:41:13 server ready: ['grpo-final', 'inkling-2-mini']
+15:41:13 episode jm55-smoke-base-s301 running, log trajectories/root/jm55-smoke-base-s301.out
+15:51:10 episode ended after 10 min
