@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[1]
 RESULTS = REPO / "jm62" / "results"
 FIGURES = REPO / "jm62" / "figures"
 SEEDS = [301, 302, 303, 304, 305, 306, 401, 402, 403]
-TITLE = "Is forecasting worth the tokens? For a $0.06 Inkling Mini agent, yes."
+TITLE = "Spending part of a $0.06 budget on forecasts\ngives Inkling Mini a better final model."
 
 
 def scores() -> dict[str, dict[int, float]]:
