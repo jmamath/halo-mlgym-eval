@@ -3,6 +3,15 @@ license: other
 language: en
 pretty_name: Inkling 2 Mini forecaster data (Halo Competition)
 tags: [halo-competition, grpo, forecasting, agents, mlgym]
+configs:
+  - config_name: default
+    data_files:
+      - split: train
+        path: train.jsonl
+  - config_name: decision_points
+    data_files:
+      - split: train
+        path: decision_points.jsonl
 ---
 
 # Inkling 2 Mini forecaster data
