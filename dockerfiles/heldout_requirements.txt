@@ -1,2 +1,2 @@
-config
-uv
+config==0.5.1
+uv==0.13.12

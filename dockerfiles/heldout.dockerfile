@@ -6,6 +6,7 @@
 # - no tree-sitter, which only tools/filemap.py uses and which has no wheel for the base Python.
 # Build from the repository root:
 #   docker build -f dockerfiles/heldout.dockerfile -t mlgym-heldout:slim .
+# For an x86 machine: docker buildx build --platform linux/amd64 --load -f dockerfiles/heldout.dockerfile -t mlgym-heldout:slim .
 FROM ubuntu:jammy
 
 ARG TARGETARCH
@@ -49,7 +50,7 @@ RUN conda --version \
     && . /home/agent/.bashrc \
     && conda config --append channels conda-forge
 
-RUN conda create -y -n mlgym_generic --override-channels -c conda-forge python=3.11
+RUN conda create -y -n mlgym_generic --override-channels -c conda-forge python=3.11.18
 
 RUN pip install -r /home/agent/requirements.txt
 RUN /home/agent/setup_conda.sh
