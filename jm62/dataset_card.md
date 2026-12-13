@@ -26,6 +26,7 @@ An Inkling 2 Mini agent works on the Kaggle House Prices task in MLGym with a $0
 
 - `decision_points.jsonl`: 58 decision points from 8 collection runs (seeds 201–208). Each row holds the forecast prompt, the four proposals, and the validation RMSE each proposal reached when implemented (`measured_rmse`, lower is better). `collection_forecasts` and `collection_choice` are what base Inkling forecast and picked during collection.
 - `train.jsonl`: the 116 offline GRPO groups the adapter was trained on, exactly as Halo read them. Each group is one decision point with its proposals in one of two orders, 8 replies sampled from base Inkling 2 Mini at temperature 1.0, and the reward of each reply.
+- `recipe.yaml`: the Halo offline GRPO recipe the adapter was trained with, a copy of `examples/grpo/offline/inkling2/offline-grpo-inkling2-mini-1gpu-lora-mlgym-forecast.yaml` in the Halo fork. It reads `train.jsonl` from this dataset; the submission's `run.command` downloads it to run the first training steps.
 
 ## How it was made
 
