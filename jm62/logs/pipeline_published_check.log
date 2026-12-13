@@ -1,0 +1,14 @@
+$ python - <<'EOF'
+import json
+rows = [json.loads(line) for line in open('data/check/published_groups/train/train.jsonl')]
+assert rows, 'no groups'
+for row in rows:
+    assert set(row) >= {'prompt', 'completions', 'rewards'}, sorted(row)
+    assert len(row['completions']) == len(row['rewards']) == 8
+    assert all(0 <= r <= 1 for r in row['rewards'])
+print(len(rows), 'groups in the offline GRPO format; columns', sorted(rows[0]))
+print('mean reward', round(sum(sum(r['rewards']) for r in rows) / (8 * len(rows)), 3))
+EOF
+exit 0 after 1 s
+30 groups in the offline GRPO format; columns ['completions', 'prompt', 'reasoning_effort', 'rewards']
+mean reward 0.524

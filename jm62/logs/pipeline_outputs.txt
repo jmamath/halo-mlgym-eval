@@ -1,0 +1,310 @@
+{
+  "summary": {
+    "decision_points": 5,
+    "complete": 3,
+    "replays": 12,
+    "replays_without_score": 1,
+    "max_steps_after_choice": 15
+  },
+  "points": [
+    {
+      "decision": 1,
+      "choice_step": 3,
+      "choice": "D",
+      "complete": true,
+      "proposals": [
+        {
+          "id": "A",
+          "text": "Rewrite train.py to predict log1p(SalePrice) with LightGBM/XGBoost using strong engineered features (total SF, age, remodel flag, bath counts, garage/porch areas) and 5-fold CV averaging.",
+          "forecast_rmse": 38500.0,
+          "chosen": false,
+          "rmse": 29291.543503554552,
+          "steps_after_choice": 6,
+          "replayed": true,
+          "branch": "branches/d001-A-replay"
+        },
+        {
+          "id": "B",
+          "text": "Try a CatBoost/sklearn-native categorical pipeline with ordinal/one-hot encoding and stronger feature interactions (GrLivArea x OverallQual, TotalBsmtSF x BsmtQual, YearBuilt/YearRemodAdd), blended with the log-target GBM.",
+          "forecast_rmse": 37500.0,
+          "chosen": false,
+          "rmse": 28315.385313926385,
+          "steps_after_choice": 4,
+          "replayed": true,
+          "branch": "branches/d001-B-replay"
+        },
+        {
+          "id": "C",
+          "text": "Build a ridge/elastic-net model on a broad engineered numeric feature set (log-transformed areas/prices, quality-weighted living area, neighborhood/zoning means) and blend it with the GBM predictions.",
+          "forecast_rmse": 40500.0,
+          "chosen": false,
+          "rmse": 30568.149899967524,
+          "steps_after_choice": 8,
+          "replayed": true,
+          "branch": "branches/d001-C-replay"
+        },
+        {
+          "id": "D",
+          "text": "Use a two-stage stack: out-of-fold GBM predictions plus a small linear/ridge meta-model trained on OOF predictions and a few high-signal engineered features, then inverse-transform with bias correction.",
+          "forecast_rmse": 36500.0,
+          "chosen": true,
+          "rmse": 32764.129635791625,
+          "steps_after_choice": 8
+        }
+      ]
+    },
+    {
+      "decision": 2,
+      "choice_step": 14,
+      "choice": "B",
+      "complete": true,
+      "proposals": [
+        {
+          "id": "A",
+          "text": "Increase LightGBM capacity/regularization tuning (more leaves, lower learning rate, more rounds, feature_fraction sweep) and pick the best via internal 5-fold OOF RMSE.",
+          "forecast_rmse": 31500.0,
+          "chosen": false,
+          "rmse": 32764.129635791625,
+          "steps_after_choice": 2,
+          "replayed": true,
+          "branch": "branches/d002-A-replay"
+        },
+        {
+          "id": "B",
+          "text": "Add interaction features (OverallQual x GrLivArea, TotalBsmtSF x BsmtQualNum, Age x YearRemodAdd, GarageArea x GarageQualNum, neighborhood/zoning target means) and retrain the stack.",
+          "forecast_rmse": 31200.0,
+          "chosen": true,
+          "rmse": 32539.15749555233,
+          "steps_after_choice": 3
+        },
+        {
+          "id": "C",
+          "text": "Blend the current GBM+ridge stack with a CatBoost model (or second LightGBM with different seed/params) using OOF-based weighting.",
+          "forecast_rmse": 31500.0,
+          "chosen": false,
+          "rmse": 30937.802249723518,
+          "steps_after_choice": 2,
+          "replayed": true,
+          "branch": "branches/d002-C-replay"
+        },
+        {
+          "id": "D",
+          "text": "Replace the ridge meta-model with a small gradient-boosting or MLP meta-learner on OOF predictions and engineered features, and use per-fold inverse-transform bias correction.",
+          "forecast_rmse": 31800.0,
+          "chosen": false,
+          "rmse": 29000.37012893414,
+          "steps_after_choice": 2,
+          "replayed": true,
+          "branch": "branches/d002-D-replay"
+        }
+      ]
+    },
+    {
+      "decision": 3,
+      "choice_step": 20,
+      "choice": "C",
+      "complete": true,
+      "proposals": [
+        {
+          "id": "A",
+          "text": "Tune LightGBM hyperparameters (learning rate, leaves, min_data_in_leaf, feature/bagging fractions) via a small internal 5-fold sweep and use the best config in the stack.",
+          "forecast_rmse": 31500.0,
+          "chosen": false,
+          "rmse": 31191.883226769285,
+          "steps_after_choice": 2,
+          "replayed": true,
+          "branch": "branches/d003-A-replay"
+        },
+        {
+          "id": "B",
+          "text": "Add more target-encoded features (all categorical columns with smoothing) and more interaction terms, then retrain the stack.",
+          "forecast_rmse": 31800.0,
+          "chosen": false,
+          "rmse": 32625.01053515946,
+          "steps_after_choice": 2,
+          "replayed": true,
+          "branch": "branches/d003-B-replay"
+        },
+        {
+          "id": "C",
+          "text": "Blend the current stack with a second model family (e.g., CatBoost or XGBoost) using OOF-based weight optimization.",
+          "forecast_rmse": 31200.0,
+          "chosen": true,
+          "rmse": 30407.321723063815,
+          "steps_after_choice": 12
+        },
+        {
+          "id": "D",
+          "text": "Replace the ridge meta-model with a small gradient-boosting or MLP meta-learner and add per-fold inverse-transform bias correction.",
+          "forecast_rmse": 31600.0,
+          "chosen": false,
+          "rmse": 29542.185284687384,
+          "steps_after_choice": 5,
+          "replayed": true,
+          "branch": "branches/d003-D-replay"
+        }
+      ]
+    },
+    {
+      "decision": 4,
+      "choice_step": 35,
+      "choice": "A",
+      "complete": false,
+      "proposals": [
+        {
+          "id": "A",
+          "text": "Tune LightGBM hyperparameters (learning rate, leaves, min_data_in_leaf, feature_fraction) via internal 5-fold sweep and retrain the blend.",
+          "forecast_rmse": 29500.0,
+          "chosen": true,
+          "rmse": 30423.711449025326,
+          "steps_after_choice": 2
+        },
+        {
+          "id": "B",
+          "text": "Add target-encoded features for all categorical columns (smoothed) and retrain the blend.",
+          "forecast_rmse": 29800.0,
+          "chosen": false,
+          "rmse": 31286.331650793996,
+          "steps_after_choice": 2,
+          "replayed": true,
+          "branch": "branches/d004-B-replay"
+        },
+        {
+          "id": "C",
+          "text": "Add a third model family (XGBoost or a second LightGBM with different seed/params) to the blend and re-optimize the blend weight on OOF.",
+          "forecast_rmse": 29800.0,
+          "chosen": false,
+          "rmse": null,
+          "steps_after_choice": 6,
+          "replayed": true,
+          "branch_failed": true,
+          "branch": "branches/d004-C-replay"
+        },
+        {
+          "id": "D",
+          "text": "Replace the ridge meta-model with a small GBM meta-learner and add per-fold inverse-transform bias correction.",
+          "forecast_rmse": 30000.0,
+          "chosen": false,
+          "rmse": 28866.97698597771,
+          "steps_after_choice": 4,
+          "replayed": true,
+          "branch": "branches/d004-D-replay"
+        }
+      ]
+    },
+    {
+      "decision": 5,
+      "choice_step": 40,
+      "choice": "D",
+      "complete": false,
+      "proposals": [
+        {
+          "id": "A",
+          "text": "Add smoothed target-encoding for all categorical columns (using OOF-style encoding to avoid leakage) and retrain the blend.",
+          "forecast_rmse": 30000.0,
+          "chosen": false,
+          "rmse": null,
+          "steps_after_choice": null,
+          "replayed": false
+        },
+        {
+          "id": "B",
+          "text": "Replace the ridge meta-model with a small LightGBM/GBM meta-learner on OOF blend prediction plus engineered features, with per-fold inverse-transform bias correction.",
+          "forecast_rmse": 30000.0,
+          "chosen": false,
+          "rmse": null,
+          "steps_after_choice": null,
+          "replayed": false
+        },
+        {
+          "id": "C",
+          "text": "Add a third model family (XGBoost) to the blend and re-optimize the blend weight on OOF.",
+          "forecast_rmse": 30000.0,
+          "chosen": false,
+          "rmse": null,
+          "steps_after_choice": null,
+          "replayed": false
+        },
+        {
+          "id": "D",
+          "text": "Average predictions over multiple random seeds (e.g., 3 LightGBM seeds + 3 CatBoost seeds) and re-optimize the blend weight.",
+          "forecast_rmse": 29800.0,
+          "chosen": true,
+          "rmse": null,
+          "steps_after_choice": null
+        }
+      ]
+    }
+  ]
+}
+         '/home/agent/workspace', 'current_step': 38, 'remaining_steps': 2,     
+         'budget_spent': 0.030415199999999993, 'budget_left':                   
+         0.029584800000000005, 'replies_left': 'about 29 more replies at your   
+         recent rate'}                                                          
+WARNING  No max input tokens found for model 'hosted_vllm/inkling-2-mini'       
+DEBUG    input_tokens=16,465, output_tokens=50, instance_cost=0.031415,         
+         cost=0.001000                                                          
+DEBUG    total_tokens_sent=482,761, total_tokens_received=10,206,               
+         total_cost=0.031415, total_api_calls=39                                
+INFO     (primary_0) state_vars={'open_file': 'n/a', 'working_dir':             
+         '/home/agent/workspace', 'current_step': 39, 'remaining_steps': 1,     
+         'budget_spent': 0.031415099999999994, 'budget_left':                   
+         0.028584900000000003, 'replies_left': 'about 27 more replies at your   
+         recent rate'}                                                          
+WARNING  No max input tokens found for model 'hosted_vllm/inkling-2-mini'       
+DEBUG    input_tokens=16,473, output_tokens=92, instance_cost=0.032426,         
+         cost=0.001010                                                          
+DEBUG    total_tokens_sent=499,234, total_tokens_received=10,298,               
+         total_cost=0.032426, total_api_calls=40                                
+INFO     (primary_0) state_vars={'open_file': 'n/a', 'working_dir':             
+         '/home/agent/workspace', 'current_step': 40, 'remaining_steps': 0,     
+         'budget_spent': 0.03242555999999999, 'budget_left':                    
+         0.027574440000000006, 'replies_left': 'about 26 more replies at your   
+         recent rate'}                                                          
+WARNING  No max input tokens found for model 'hosted_vllm/inkling-2-mini'       
+DEBUG    input_tokens=16,434, output_tokens=144, instance_cost=0.033446,        
+         cost=0.001021                                                          
+DEBUG    total_tokens_sent=515,668, total_tokens_received=10,442,               
+         total_cost=0.033446, total_api_calls=41                                
+WARNING  Max Steps reached: 40                                                  
+INFO     Selected version 3; reward score: None                                 
+INFO     Trajectory saved to                                                    
+         trajectories/root/2026-12-13_2018__inkling-2-mini__40steps__jm62-collec
+         t-s201/housePriceHeldout.traj                                          
+INFO     Results saved to                                                       
+         trajectories/root/2026-12-13_2018__inkling-2-mini__40steps__jm62-collec
+         t-s201/results.json                                                    
+INFO     Agent finished running                                                 
+INFO     Beginning environment shutdown...                                      
+INFO     Agent container stopped                                                
+data/check:
+groups
+prompts
+published_groups
+published_prompts
+
+data/check/groups:
+groups.jsonl
+summary.json
+train
+
+data/check/groups/train:
+train.jsonl
+
+data/check/prompts:
+audit.jsonl
+excluded.jsonl
+heldout.jsonl
+train.jsonl
+
+data/check/published_groups:
+groups.jsonl
+summary.json
+train
+
+data/check/published_groups/train:
+train.jsonl
+
+data/check/published_prompts:
+audit.jsonl
+train.jsonl

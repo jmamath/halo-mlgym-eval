@@ -1,0 +1,11 @@
+$ TOK=$(python -c "from huggingface_hub import snapshot_download; print(snapshot_download('thinkingmachines/Inkling-2-Mini', allow_patterns=['*.json', '*.jinja', '*.txt', '*.model', '*.py']))") && python build_forecast_sft.py --seeds 201 --tokenizer $TOK --out data/check/prompts && wc -l data/check/prompts/*.jsonl
+exit 0 after 3 s
+train: 12 rows from 3 points, longest 6726 tokens; heldout: 0 points; excluded: 2
+    12 data/check/prompts/audit.jsonl
+     2 data/check/prompts/excluded.jsonl
+     0 data/check/prompts/heldout.jsonl
+    12 data/check/prompts/train.jsonl
+    26 total
+Fetching 10 files:   0%|          | 0/10 [00:00<?, ?it/s]Warning: You are sending unauthenticated requests to the HF Hub. Please set a HF_TOKEN to enable higher rate limits and faster downloads.
+Fetching 10 files:  90%|█████████ | 9/10 [00:00<00:00, 33.58it/s]Fetching 10 files: 100%|██████████| 10/10 [00:00<00:00, 30.98it/s]
+[transformers] PyTorch was not found. Models won't be available and only tokenizers, configuration and file/data utilities can be used.

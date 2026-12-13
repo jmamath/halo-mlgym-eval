@@ -43,3 +43,22 @@ Earlier attempts found two gaps in a clean install, both fixed before this run: 
 Rerun from the Halo fork's copy of this repository (`competition/mlgym` of Halo fork `56d36157`, from `git archive`),
 seed 301, 11 minutes: base 24,821, trained 28,065 test RMSE, spend $0.061 each, both exit 0. Logs:
 `logs/smoke_fork_*_s301.log`.
+
+## The data pipeline of the write-up
+
+`modal_pipeline_check.py` runs the write-up's data commands from a clean checkout (`git archive` of `600700d`), with
+`--host_url` to a Modal H200 serving base Inkling 2 Mini, and MLGym in a Modal amd64 VM with Docker:
+
+1. the split, then `collect_outcomes.py --seeds 201 --max_steps 40`, `build_forecast_sft.py --seeds 201 --tokenizer`
+   and `sample_forecast_grpo.py --rotations 0 2 --seed 1`. The 40-step cap stops the main run early instead of at
+   the end of the $0.06 budget, so it checks that the code runs, not the data: 5 decision points, 3 complete after
+   12 replays, 12 prompts, 6 groups in Halo's offline GRPO format, mean reward 0.50, in 13 minutes;
+2. in parallel, on the same server, the shortcut from the published `decision_points.jsonl`:
+   `hf_dataset.py unpack --seeds 206 207` gives 60 prompts from 15 decision points, and sampling gives 30 groups,
+   mean reward 0.52.
+
+The launch took 17 minutes of H200 time on the `postraining` workspace. Logs: `logs/pipeline_*.log` and
+`logs/pipeline_outputs.txt`. Earlier launches found that collection needs the split first (now in the setup) and
+that a 20-step cap leaves no complete point; `transformers` is pinned for `build_forecast_sft.py --tokenizer`
+(`7fb0099`). On the Mac, rebuilding the prompts from the original collection runs, and unpacking all 58 published
+decision points, both give the training prompts byte for byte.

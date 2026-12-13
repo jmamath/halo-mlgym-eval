@@ -1,0 +1,19 @@
+$ python collect_outcomes.py --host_url <server>/v1 --seeds 201 --max_steps 40
+exit 0 after 774 s
+20:18:43 lane 0-1: main run seed 201 starts
+20:27:07 lane 0-1: main run seed 201 ended (exit 0) /mlgym/trajectories/root/2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201
+20:27:07 12 replays queued for 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201
+20:28:00 lane 6-7: replay d002-A of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:28:01 lane 2-3: replay d001-B of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:28:10 lane 0-1: replay d001-A of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:28:13 lane 4-5: replay d001-C of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:28:31 lane 2-3: replay d002-D of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:28:43 lane 4-5: replay d003-B of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:28:56 lane 6-7: replay d002-C of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:29:14 lane 2-3: replay d003-D of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:29:24 lane 6-7: replay d004-C of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:29:31 lane 0-1: replay d003-A of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:31:08 lane 4-5: replay d004-B of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:31:37 lane 2-3: replay d004-D of 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 ended (exit 0)
+20:31:37 2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201 done: {"decision_points": 5, "complete": 3, "replays": 12, "replays_without_score": 1, "max_steps_after_choice": 15, "run": "/mlgym/trajectories/root/2026-12-13_2018__inkling-2-mini__40steps__jm62-collect-s201", "main_lane": "0-1", "main_minutes": 8.4, "replay_minutes": 4.5}
+20:31:37 report: /mlgym/trajectories/root/jm62-collect_logs/report_2026-12-13_2031.json

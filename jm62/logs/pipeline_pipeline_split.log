@@ -1,0 +1,3 @@
+$ python data/housePriceHeldout/_helpers/_generate_split.py
+exit 0 after 3 s
+fit 730, validation 365, test 365 rows

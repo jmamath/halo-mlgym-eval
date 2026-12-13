@@ -1,0 +1,21 @@
+$ python sample_forecast_grpo.py --host_url <server>/v1 --model inkling-2-mini --train data/check/prompts --rotations 0 2 --seed 1 --out data/check/groups
+exit 0 after 17 s
+Setting up logger for name='MLGym'
+{
+  "model": "inkling-2-mini",
+  "rotations": [
+    0,
+    2
+  ],
+  "n": 8,
+  "temperature": 1.0,
+  "groups": 6,
+  "completions": 48,
+  "mean_reward": 0.5,
+  "invalid_replies": 0,
+  "all_tied_replies": 0,
+  "groups_all_same_reward": 0,
+  "mean_within_group_spread": 0.5,
+  "replies_with_reasoning": 48,
+  "cut_by_length": 0
+}
