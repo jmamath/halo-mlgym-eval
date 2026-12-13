@@ -1,5 +1,5 @@
 ---
-license: other
+license: cc-by-nc-4.0
 language: en
 pretty_name: Inkling 2 Mini forecaster data (Halo Competition)
 tags: [halo-competition, grpo, forecasting, agents, mlgym]
@@ -57,4 +57,5 @@ cat groups/a/train/train.jsonl groups/b/train/train.jsonl > train.jsonl
 
 - House data: the Kaggle House Prices competition, built on the Ames Housing dataset (De Cock, 2011). The prompts quote the task and some of the agent's output on it.
 - Replies and proposals: Inkling 2 Mini (`thinkingmachines/Inkling-2-Mini`).
+- License: CC BY-NC 4.0, because the prompts include the text of MLGym's task (CC BY-NC 4.0).
 - One task, one model, one budget. The measured RMSEs come from single replays, so they carry run-to-run noise.
