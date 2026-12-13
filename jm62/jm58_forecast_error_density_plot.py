@@ -1,7 +1,6 @@
 """Kernel density of forecast error for Inkling's pick and greedy's pick at the forked JM-58 disagreements."""
 
 import json
-from getpass import getuser
 from pathlib import Path
 
 import matplotlib
@@ -11,7 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
-pairs = [p for p in json.loads((REPO / "trajectories" / getuser() / "jm58_forecast_errors.json").read_text())["forked_pairs"] if p["greedy_rmse"] < 1e6]
+pairs = [p for p in json.loads((REPO / "jm62" / "results" / "forecast_errors.json").read_text())["forked_pairs"] if p["greedy_rmse"] < 1e6]
 xs = np.linspace(-14000, 10000, 481)
 fig, ax = plt.subplots(figsize=(8, 4.2), dpi=150)
 for side, label, color, style, rug in (

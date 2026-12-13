@@ -92,7 +92,7 @@ for path in sorted(HERE.glob("2026-12-08_1604__*jm58-r*/**/forecasts/decisions.j
             o["forecast_error"]
         )
 result["all_tree_decisions_by_position"] = {k: summary(v) for k, v in sorted(by_position.items())}
-(HERE / "jm58_forecast_errors.json").write_text(json.dumps(result, indent=1))
+(Path(__file__).resolve().parent / "results" / "forecast_errors.json").write_text(json.dumps(result, indent=1))
 print(json.dumps({k: v for k, v in result.items() if k != "forked_pairs"}, indent=1))
 for p in pairs:
     print(p)

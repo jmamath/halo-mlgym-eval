@@ -1,0 +1,28 @@
+seed,setup,source,selected_version,validation_rmse,test_rmse
+301,no_forecasting,2026-12-11_1938__inkling-2-mini__100steps__jm62-eval-noforecast-s301,6,28467.736943775977,27227.86202533655
+302,no_forecasting,2026-12-11_1938__inkling-2-mini__100steps__jm62-eval-noforecast-s302,9,27725.95538338759,26660.589908948732
+303,no_forecasting,2026-12-11_1938__inkling-2-mini__100steps__jm62-eval-noforecast-s303,12,26734.961243099548,27063.08049357299
+304,no_forecasting,2026-12-11_1938__inkling-2-mini__100steps__jm62-eval-noforecast-s304,9,27825.337343146817,28900.56357473607
+305,no_forecasting,2026-12-11_1944__inkling-2-mini__100steps__jm62-eval-noforecast-s305,4,27125.69660272281,27918.155649340628
+306,no_forecasting,2026-12-11_1950__inkling-2-mini__100steps__jm62-eval-noforecast-s306,1,27262.593981576927,27708.98918163215
+401,no_forecasting,2026-12-11_2006__inkling-2-mini__100steps__jm62-eval-noforecast-s401,7,26820.612250180257,27948.723505370497
+402,no_forecasting,2026-12-11_2007__inkling-2-mini__100steps__jm62-eval-noforecast-s402,10,27360.35834165269,28225.313068644144
+403,no_forecasting,2026-12-11_2011__inkling-2-mini__100steps__jm62-eval-noforecast-s403,1,27530.5973904724,27992.04122182759
+301,base_forecasting,2026-12-11_1246__inkling-2-mini__100steps__jm62-eval-base-s301,3,27320.37885479804,26518.602503555416
+302,base_forecasting,2026-12-11_1246__inkling-2-mini__100steps__jm62-eval-base-s302,10,28960.863291362533,25904.696767922585
+303,base_forecasting,2026-12-11_1246__inkling-2-mini__100steps__jm62-eval-base-s303,5,27901.909820812183,24497.580735001833
+304,base_forecasting,2026-12-11_1727__inkling-2-mini__100steps__jm62-eval-base-s304,7,28454.790724086753,27386.69204290919
+305,base_forecasting,2026-12-11_1727__inkling-2-mini__100steps__jm62-eval-base-s305,8,26942.675764235188,25405.76806449345
+306,base_forecasting,2026-12-11_1734__inkling-2-mini__100steps__jm62-eval-base-s306,7,28798.650943718018,25508.140705830483
+401,base_forecasting,tree leaf 2026-12-11_1538__inkling-2-mini__100steps__jm62-tree-s401,,26631.744582225056,28043.51665277349
+402,base_forecasting,tree leaf 2026-12-11_1538__inkling-2-mini__100steps__jm62-tree-s402,,29489.774542047187,26176.44436857356
+403,base_forecasting,tree leaf 2026-12-11_1538__inkling-2-mini__100steps__jm62-tree-s403,,28506.40836497995,26157.915981868333
+301,trained_forecaster,2026-12-11_1336__inkling-2-mini__100steps__jm62-eval-forecast-s301,10,27280.20733443181,23836.587628526395
+302,trained_forecaster,2026-12-11_1336__inkling-2-mini__100steps__jm62-eval-forecast-s302,4,27594.798820478623,25576.48619828952
+303,trained_forecaster,2026-12-11_1344__inkling-2-mini__100steps__jm62-eval-forecast-s303,9,27752.85298450116,25364.535210728576
+304,trained_forecaster,2026-12-11_1727__inkling-2-mini__100steps__jm62-eval-forecast-s304,6,26879.883024912615,24797.81556094408
+305,trained_forecaster,2026-12-11_1727__inkling-2-mini__100steps__jm62-eval-forecast-s305,6,26596.013421453335,25371.75546111774
+306,trained_forecaster,2026-12-11_1740__inkling-2-mini__100steps__jm62-eval-forecast-s306,6,27566.32790754077,24968.937532945703
+401,trained_forecaster,tree leaf d008-B-shadow,,29153.65395024801,24648.24494622473
+402,trained_forecaster,tree leaf d012-B-shadow,,27695.100692999466,26395.29871399753
+403,trained_forecaster,tree leaf d007-A-shadow,,28442.62982527639,26084.487454037157

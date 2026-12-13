@@ -18,7 +18,16 @@ These scripts produced the Halo submission's data, adapter, evaluation and figur
 3. `jm62_grpo_rounds.sh`: offline GRPO rounds with held-out checks. `jm62_heldout_t07.sh` repeats the check at temperature 0.7.
 4. `jm62_grpo_final.sh`: the submitted adapter, the round-1 recipe on all 8 seeds, converted for vLLM as `grpo-final`.
 5. `jm62_eval.sh` and `jm62_tree.sh`: evaluation runs and disagreement trees. Test RMSE comes from `score_test.py` and `tree_analysis.py`.
-6. Figures, written to `jm62/figures/`: `jm62_hierarchy_plot.py` (Figure 1), `jm62_collection_tree_plot.py` (Figure 2), and `jm58_forecast_errors.py` then `jm58_forecast_error_density_plot.py` (Figure 3).
+6. Figures and numbers. `export_results.py` and `jm58_forecast_errors.py` copy what the write-up uses from the raw runs into `jm62/results/` (per-seed test scores, the run tree, collection run 201, the held-out checks, base forecast errors). From there, without the raw runs:
+
+   ```
+   python jm62/jm62_hierarchy_plot.py               # Figure 1
+   python jm62/jm62_collection_tree_plot.py         # Figure 2
+   python jm62/jm58_forecast_error_density_plot.py  # Figure 3
+   python jm62/writeup_numbers.py                   # Tables 1 and 2 and the other numbers of the results
+   ```
+
+   Figures are written to `jm62/figures/`.
 
 **One evaluation command** (`jm62/evaluate.py`): one seed, one episode, its test RMSE and spend, with base forecasting or `--adapter`. It serves the model on the local GPU, or uses `--host_url`.
 

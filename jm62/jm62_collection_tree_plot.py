@@ -1,15 +1,13 @@
 """Figure 2 of the write-up: how measured outcomes were collected, drawn from the first two decision points of seed 201."""
 
 import json
-from getpass import getuser
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 
 REPO = Path(__file__).resolve().parents[1]
-HERE = REPO / "trajectories" / getuser()
 FIGURES = REPO / "jm62" / "figures"
-RUN = HERE / "2026-12-10_1115__inkling-2-mini__100steps__jm62-collect-s201"
+POINTS = REPO / "jm62" / "results" / "collection_s201.json"
 OUT = FIGURES / "collection_tree.png"
 
 MAIN = "#333333"
@@ -28,7 +26,7 @@ def edge(ax, x0, y0, x1, y1, main):
 
 
 def main() -> None:
-    points = json.loads((RUN / "outcomes.json").read_text())["points"]
+    points = json.loads(POINTS.read_text())["points"]
     n_points = len(points)
     fig, ax = plt.subplots(figsize=(13, 5.6), dpi=150)
     ax.set_xlim(0, 13.4)

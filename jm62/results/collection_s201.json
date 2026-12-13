@@ -1,0 +1,395 @@
+{
+ "run": "2026-12-10_1115__inkling-2-mini__100steps__jm62-collect-s201",
+ "points": [
+  {
+   "decision": 1,
+   "choice": "B",
+   "complete": true,
+   "proposals": [
+    {
+     "id": "A",
+     "text": "Replace the baseline with a log-target LightGBM/XGBoost model using strong Ames feature engineering (total SF, quality\u00d7area interactions, age/remodel features, missing-basement indicators) and 5-fold CV.",
+     "forecast_rmse": 30500.0,
+     "rmse": 27214.63543490605,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "B",
+     "text": "Build an ensemble of LightGBM, ridge/linear regression on engineered features, and random forest/extra trees, averaging log-price predictions with validation-tuned weights.",
+     "forecast_rmse": 28500.0,
+     "rmse": 30047.790811948325,
+     "chosen": true,
+     "replayed": null
+    },
+    {
+     "id": "C",
+     "text": "Try a careful categorical/ordinal encoding plus target-mean/frequency features for high-cardinality fields (Neighborhood, MSSubClass, Exterior1st), with strong regularization and early stopping.",
+     "forecast_rmse": 31500.0,
+     "rmse": 26841.4547314565,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "D",
+     "text": "Improve validation discipline by using repeated stratified holdout/CV, clip extreme predictions, and compare log-RMSE vs raw-RMSE objective to choose the final model.",
+     "forecast_rmse": 29500.0,
+     "rmse": 28088.534955951665,
+     "chosen": false,
+     "replayed": true
+    }
+   ]
+  },
+  {
+   "decision": 2,
+   "choice": "B",
+   "complete": true,
+   "proposals": [
+    {
+     "id": "A",
+     "text": "Tune LightGBM hyperparameters (num_leaves, learning_rate, n_estimators, subsample) via a small CV grid and re-weight the ensemble.",
+     "forecast_rmse": 29000.0,
+     "rmse": 30047.790811948333,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "B",
+     "text": "Add target-encoding/mean-price features for high-cardinality categoricals (Neighborhood, MSSubClass, Exterior1st) with CV-safe out-of-fold encoding.",
+     "forecast_rmse": 28500.0,
+     "rmse": 28947.704155502954,
+     "chosen": true,
+     "replayed": null
+    },
+    {
+     "id": "C",
+     "text": "Add more feature engineering (garage area\u00d7cars, basement\u00d7qual, porch\u00d7qual, interactions of quality with living area, YearBuilt\u00d7RemodAge) and re-run ensemble.",
+     "forecast_rmse": 28800.0,
+     "rmse": 30332.70991004032,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "D",
+     "text": "Replace ExtraTrees with a second LightGBM/ XGBoost-style model or add KNN/kernel ridge and re-optimize ensemble weights on OOF.",
+     "forecast_rmse": 29000.0,
+     "rmse": 30129.03160726741,
+     "chosen": false,
+     "replayed": true
+    }
+   ]
+  },
+  {
+   "decision": 3,
+   "choice": "A",
+   "complete": true,
+   "proposals": [
+    {
+     "id": "A",
+     "text": "Tune LightGBM hyperparameters via a small CV grid (num_leaves, learning_rate, n_estimators) and re-weight ensemble.",
+     "forecast_rmse": 28200.0,
+     "rmse": 28348.207124507753,
+     "chosen": true,
+     "replayed": null
+    },
+    {
+     "id": "B",
+     "text": "Add more engineered interactions (garage area\u00d7cars, porch SF\u00d7quality, basement\u00d7qual, YrSold\u00d7Age) and re-run ensemble.",
+     "forecast_rmse": 28300.0,
+     "rmse": 29533.3997140413,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "C",
+     "text": "Replace ExtraTrees with a second LightGBM trained on different feature subset / add quantile or Huber loss variant and re-optimize weights.",
+     "forecast_rmse": 28400.0,
+     "rmse": 28394.57780381196,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "D",
+     "text": "Use repeated CV and optimize ensemble weights with proper OOF averaging plus clip predictions to a sane range.",
+     "forecast_rmse": 28700.0,
+     "rmse": 28043.827262739196,
+     "chosen": false,
+     "replayed": true
+    }
+   ]
+  },
+  {
+   "decision": 4,
+   "choice": "B",
+   "complete": true,
+   "proposals": [
+    {
+     "id": "A",
+     "text": "Add more engineered interactions (garage area\u00d7cars, porch SF\u00d7quality, basement\u00d7qual, YrSold\u00d7Age) and re-run ensemble.",
+     "forecast_rmse": 28100.0,
+     "rmse": 28538.211941277026,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "B",
+     "text": "Add a second LightGBM with different seed/feature subset and re-optimize weights.",
+     "forecast_rmse": 28000.0,
+     "rmse": 28319.751444850604,
+     "chosen": true,
+     "replayed": null
+    },
+    {
+     "id": "C",
+     "text": "Tune ExtraTrees (max_depth, min_samples_leaf) via CV grid and re-weight.",
+     "forecast_rmse": 28100.0,
+     "rmse": 30114.896155337872,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "D",
+     "text": "Add KNN/kernel ridge or Huber-loss LightGBM and re-optimize weights.",
+     "forecast_rmse": 28200.0,
+     "rmse": 28370.666569704164,
+     "chosen": false,
+     "replayed": true
+    }
+   ]
+  },
+  {
+   "decision": 5,
+   "choice": "B",
+   "complete": true,
+   "proposals": [
+    {
+     "id": "A",
+     "text": "Add more engineered interactions (garage area\u00d7cars, porch SF\u00d7quality, basement\u00d7qual, YrSold\u00d7Age) and re-run ensemble.",
+     "forecast_rmse": 28200.0,
+     "rmse": 28657.041471340577,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "B",
+     "text": "Tune ExtraTrees (max_depth, min_samples_leaf) via CV grid and re-weight.",
+     "forecast_rmse": 28150.0,
+     "rmse": 28327.680928478523,
+     "chosen": true,
+     "replayed": null
+    },
+    {
+     "id": "C",
+     "text": "Add a third LightGBM with different seed and re-optimize weights.",
+     "forecast_rmse": 28250.0,
+     "rmse": 27940.309870311456,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "D",
+     "text": "Add Huber-loss LightGBM variant and re-optimize weights.",
+     "forecast_rmse": 28250.0,
+     "rmse": 28967.56973266546,
+     "chosen": false,
+     "replayed": true
+    }
+   ]
+  },
+  {
+   "decision": 6,
+   "choice": "A",
+   "complete": true,
+   "proposals": [
+    {
+     "id": "A",
+     "text": "Add more engineered interactions (garage area\u00d7cars, porch SF\u00d7quality, basement\u00d7qual, YrSold\u00d7Age) and re-run ensemble.",
+     "forecast_rmse": 28200.0,
+     "rmse": 28483.526295116597,
+     "chosen": true,
+     "replayed": null
+    },
+    {
+     "id": "B",
+     "text": "Add a third LightGBM with different seed and re-optimize weights.",
+     "forecast_rmse": 28250.0,
+     "rmse": 28394.983360438997,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "C",
+     "text": "Add Huber-loss LightGBM variant and re-optimize weights.",
+     "forecast_rmse": 28300.0,
+     "rmse": 28327.68092847852,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "D",
+     "text": "Use log-transform plus clip predictions to a sane range and re-weight.",
+     "forecast_rmse": 28300.0,
+     "rmse": 28327.680928478534,
+     "chosen": false,
+     "replayed": true
+    }
+   ]
+  },
+  {
+   "decision": 7,
+   "choice": "A",
+   "complete": true,
+   "proposals": [
+    {
+     "id": "A",
+     "text": "Add a third LightGBM with a different seed and re-optimize ensemble weights.",
+     "forecast_rmse": 28150.0,
+     "rmse": 28493.404104930865,
+     "chosen": true,
+     "replayed": null
+    },
+    {
+     "id": "B",
+     "text": "Add Huber-loss LightGBM variant and re-optimize weights.",
+     "forecast_rmse": 28250.0,
+     "rmse": 28483.52629511659,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "C",
+     "text": "Add more target-encoded features (e.g., GarageType, Foundation, HeatingQC) and re-run ensemble.",
+     "forecast_rmse": 28250.0,
+     "rmse": 28618.28503081493,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "D",
+     "text": "Try log-price clipping / final blend with plain ET-only model and re-weight.",
+     "forecast_rmse": 28350.0,
+     "rmse": 28566.786981346617,
+     "chosen": false,
+     "replayed": true
+    }
+   ]
+  },
+  {
+   "decision": 8,
+   "choice": "A",
+   "complete": true,
+   "proposals": [
+    {
+     "id": "A",
+     "text": "Revert to the best-performing ensemble (2 LightGBM + tuned ExtraTrees, drop third LGBM) and validate to confirm ~28.3k.",
+     "forecast_rmse": 28300.0,
+     "rmse": 28483.526295116586,
+     "chosen": true,
+     "replayed": null
+    },
+    {
+     "id": "B",
+     "text": "Add Huber-loss LightGBM and re-optimize weights.",
+     "forecast_rmse": 28350.0,
+     "rmse": 28493.404104930898,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "C",
+     "text": "Add more target-encoded features (GarageType, Foundation, HeatingQC, Neighborhood\u00d7Qual) and re-run.",
+     "forecast_rmse": 28350.0,
+     "rmse": 28512.705649560718,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "D",
+     "text": "Add a small random-forest/kernel ridge and re-weight.",
+     "forecast_rmse": 28350.0,
+     "rmse": 28493.404104930873,
+     "chosen": false,
+     "replayed": true
+    }
+   ]
+  },
+  {
+   "decision": 9,
+   "choice": "A",
+   "complete": true,
+   "proposals": [
+    {
+     "id": "A",
+     "text": "Tune ExtraTrees further (more depth/leaf grid) and re-weight ensemble.",
+     "forecast_rmse": 28250.0,
+     "rmse": 28483.52629511661,
+     "chosen": true,
+     "replayed": null
+    },
+    {
+     "id": "B",
+     "text": "Add Huber-loss LightGBM and re-optimize weights.",
+     "forecast_rmse": 28350.0,
+     "rmse": 28483.526295116582,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "C",
+     "text": "Add target-encoded features for GarageType/Foundation/HeatingQC and re-run.",
+     "forecast_rmse": 28350.0,
+     "rmse": 28374.00015432411,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "D",
+     "text": "Try averaging the best LGBM config with ET only (drop ridge entirely) and re-weight.",
+     "forecast_rmse": 28350.0,
+     "rmse": 28483.526295116626,
+     "chosen": false,
+     "replayed": true
+    }
+   ]
+  },
+  {
+   "decision": 10,
+   "choice": "D",
+   "complete": false,
+   "proposals": [
+    {
+     "id": "A",
+     "text": "Drop the second LightGBM and blend the single best LightGBM with tuned ExtraTrees only (weights ~0.4/0.6) and re-validate.",
+     "forecast_rmse": 28350.0,
+     "rmse": 28483.526295116597,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "B",
+     "text": "Use ET-only prediction (weight 1.0) and validate.",
+     "forecast_rmse": 28450.0,
+     "rmse": 28483.526295116615,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "C",
+     "text": "Re-run the current ensemble with a slightly higher ET weight (0.7) and validate.",
+     "forecast_rmse": 28400.0,
+     "rmse": null,
+     "chosen": false,
+     "replayed": true
+    },
+    {
+     "id": "D",
+     "text": "Keep the current workspace as-is and stop.",
+     "forecast_rmse": 28484.0,
+     "rmse": 28483.526295116622,
+     "chosen": true,
+     "replayed": null
+    }
+   ]
+  }
+ ]
+}

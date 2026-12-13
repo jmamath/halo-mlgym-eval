@@ -4,49 +4,33 @@ Seeds 301-306 come from the eval runs; for 401-403 the base and adapter scores a
 (every decision by base forecasts, or every decision by the adapter), and no-forecast has its own runs.
 """
 
-import json
+import csv
 import statistics as st
-from getpass import getuser
 from pathlib import Path
 
 import matplotlib.pyplot as plt
 
 REPO = Path(__file__).resolve().parents[1]
-HERE = REPO / "trajectories" / getuser()
+RESULTS = REPO / "jm62" / "results"
 FIGURES = REPO / "jm62" / "figures"
-LOGS = HERE / "jm62-eval_logs"
 SEEDS = [301, 302, 303, 304, 305, 306, 401, 402, 403]
 TITLE = "Is forecasting worth the tokens? For a $0.06 Inkling Mini agent, yes."
 
 
-def eval_scores(arm: str) -> dict[int, float]:
-    rows = json.loads((LOGS / "test_scores.json").read_text()) + json.loads(
-        (LOGS / "test_scores_304_306.json").read_text()
-    )
-    if arm == "noforecast":
-        rows = json.loads((LOGS / "test_scores_noforecast.json").read_text())
-    tag = f"jm62-eval-{arm}-s"
-    return {int(r["run"].split(tag)[1]): r["test"]["rmse"] for r in rows if tag in r["run"]}
-
-
-def tree_scores() -> tuple[dict[int, float], dict[int, float]]:
-    leaves = json.loads((HERE / "jm62-tree_logs" / "analysis.json").read_text())["leaves"]
-    base, adapter = {}, {}
-    for leaf in leaves:
-        seed = int(leaf["root"].split("-s")[1])
-        if leaf["A"] == 0:
-            base[seed] = leaf["test"]
-        elif leaf["B"] == 0:
-            adapter[seed] = leaf["test"]
-    return base, adapter
+def scores() -> dict[str, dict[int, float]]:
+    out: dict[str, dict[int, float]] = {}
+    with (RESULTS / "test_scores.csv").open() as f:
+        for row in csv.DictReader(f):
+            out.setdefault(row["setup"], {})[int(row["seed"])] = float(row["test_rmse"])
+    return out
 
 
 def main() -> None:
-    tree_base, tree_adapter = tree_scores()
+    by_setup = scores()
     arms = {
-        "No forecasting": eval_scores("noforecast"),
-        "Base forecasting": eval_scores("base") | tree_base,
-        "Trained forecaster": eval_scores("forecast") | tree_adapter,
+        "No forecasting": by_setup["no_forecasting"],
+        "Base forecasting": by_setup["base_forecasting"],
+        "Trained forecaster": by_setup["trained_forecaster"],
     }
     values = {name: [scores[s] for s in SEEDS] for name, scores in arms.items()}
     for name, v in values.items():
